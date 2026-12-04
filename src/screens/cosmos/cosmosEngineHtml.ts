@@ -129,6 +129,15 @@ export function buildCosmosHtml(): string {
         canvas.style.width = width + 'px';
         canvas.style.height = height + 'px';
         gl.viewport(0, 0, canvas.width, canvas.height);
+        if (transition && typeof computeStageDefaultDist === 'function') {
+          var prevBase = baseFitDist;
+          baseFitDist = computeStageDefaultDist();
+          updateZoomBounds();
+          if (transition.mode === 'idle' && !selectedEntryId && Math.abs(cam.goalDist - prevBase) < 4) {
+            cam.dist = baseFitDist;
+            cam.goalDist = baseFitDist;
+          }
+        }
       }
       resizeCanvas();
       window.addEventListener('resize', resizeCanvas);
@@ -139,6 +148,7 @@ export function buildCosmosHtml(): string {
       // ── Palette Constants (Minimalist Monochrome + Sand-Obsidian) ──
       var PALETTE = {
         coreWhite: [0.918, 0.902, 0.875],   // #EAE6DF
+        lunarSand: [0.788, 0.761, 0.722],   // #C9C2B8 (unset entry sandstone/lunar)
         sandAmber: [0.902, 0.702, 0.416],   // #E6B36A
         mutedSky:  [0.408, 0.710, 0.910],   // #68B5E8
         softMint:  [0.322, 0.780, 0.690],   // #52C7B0
@@ -153,6 +163,15 @@ export function buildCosmosHtml(): string {
         PALETTE.softMint,
         PALETTE.coreWhite,
         PALETTE.mutedRose
+      ];
+
+      var CLUSTER_STAR_TINTS = [
+        [0.992, 0.953, 0.878], // warm ivory starlight
+        [0.678, 0.835, 0.965], // pale sapphire star
+        [0.953, 0.788, 0.541], // golden giant
+        [0.745, 0.933, 0.886], // soft emerald star
+        [0.831, 0.835, 0.969], // pale lavender star
+        [0.941, 0.694, 0.737]  // warm rose star
       ];
 
       function clamp(v, min, max) {
@@ -170,6 +189,16 @@ export function buildCosmosHtml(): string {
       function easeOutCubic(t) {
         var inv = 1 - t;
         return 1 - inv * inv * inv;
+      }
+
+      function hashIdToSeed(id) {
+        if (!id || typeof id !== 'string') return 0.37;
+        var h = 2166136261;
+        for (var i = 0; i < id.length; i++) {
+          h ^= id.charCodeAt(i);
+          h = Math.imul ? Math.imul(h, 16777619) : ((h * 16777619) >>> 0);
+        }
+        return (h >>> 0) / 4294967296;
       }
 
       function hexToRgb(hex) {
@@ -194,19 +223,43 @@ export function buildCosmosHtml(): string {
           if (node.status === 'in_progress') return PALETTE.sandAmber;
           if (node.status === 'completed') return PALETTE.softMint;
           if (node.status === 'dropped') return PALETTE.mutedRose;
-          return PALETTE.coreWhite;
+          return PALETTE.lunarSand;
         }
         if (node.depth === 1) {
           return GALAXY_ACCENTS[idx % GALAXY_ACCENTS.length];
         }
+        if (node.depth === 2 && node.nodeType === 'folder') {
+          return CLUSTER_STAR_TINTS[idx % CLUSTER_STAR_TINTS.length];
+        }
         if (node.nodeType === 'folder') {
           return PALETTE.sandAmber;
         }
-        return hexToRgb(node.color) || PALETTE.mutedSky;
+        return hexToRgb(node.color) || PALETTE.lunarSand;
       }
 
       // ── GLSL Shader Compilation Helpers ──────────────────────────
       var PREC = '#ifdef GL_FRAGMENT_PRECISION_HIGH\\nprecision highp float;\\n#else\\nprecision mediump float;\\n#endif\\n';
+
+      var STAR_FS =
+        'precision mediump float;\\n' +
+        'varying vec3 vColor;\\n' +
+        'varying float vAlpha;\\n' +
+        'varying float vSpike;\\n' +
+        'void main() {\\n' +
+        '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
+        '  float r = length(p);\\n' +
+        '  if (r > 1.0) discard;\\n' +
+        '  float core = exp(-r * r * 22.0);\\n' +
+        '  float halo = exp(-r * 4.2) * 0.55;\\n' +
+        '  float spikeH = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 3.4);\\n' +
+        '  float spikeV = exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 3.4);\\n' +
+        '  float spikes = (spikeH + spikeV) * 0.45 * vSpike * (1.0 - r);\\n' +
+        '  float intensity = core + halo + spikes;\\n' +
+        '  vec3 col = mix(vColor, vec3(1.0, 0.98, 0.94), clamp(core * 1.1, 0.0, 1.0));\\n' +
+        '  float alpha = clamp(intensity * vAlpha, 0.0, 1.0);\\n' +
+        '  if (alpha < 0.01) discard;\\n' +
+        '  gl_FragColor = vec4(col, alpha);\\n' +
+        '}';
 
       function compileShader(type, src) {
         var shader = gl.createShader(type);
@@ -223,7 +276,7 @@ export function buildCosmosHtml(): string {
         return prog;
       }
 
-      // ── Program 1: Deep 3D Starfield ─────────────────────────────
+      // ── Program 1: Deep 3D Starfield (Exact Star Fragment Shader, vSpike = 0.0) ─
       var starProg = createProgram(
         'attribute vec3 aPos;\\n' +
         'attribute float aSize;\\n' +
@@ -231,21 +284,47 @@ export function buildCosmosHtml(): string {
         'uniform mat4 uRotProj;\\n' +
         'uniform float uDpr;\\n' +
         'uniform float uMaxPt;\\n' +
+        'varying vec3 vColor;\\n' +
         'varying float vAlpha;\\n' +
+        'varying float vSpike;\\n' +
         'void main() {\\n' +
+        '  vColor = vec3(0.918, 0.902, 0.875);\\n' +
         '  vAlpha = aAlpha;\\n' +
+        '  vSpike = 0.0;\\n' +
         '  gl_Position = uRotProj * vec4(aPos, 1.0);\\n' +
         '  gl_PointSize = min(uMaxPt, aSize * uDpr);\\n' +
         '}',
-        PREC +
+        STAR_FS
+      );
+
+      // ── Program 1b: Radiant Cluster Stars & Central Star (Exact Star Fragment Shader, vSpike = 1.0) ─
+      var fgStarProg = createProgram(
+        'attribute vec3 aPos;\\n' +
+        'attribute vec3 aColor;\\n' +
+        'attribute float aSize;\\n' +
+        'attribute float aAlpha;\\n' +
+        'attribute float aPhase;\\n' +
+        'uniform mat4 uMvp;\\n' +
+        'uniform float uProjScaleY;\\n' +
+        'uniform float uViewportH;\\n' +
+        'uniform float uDpr;\\n' +
+        'uniform float uMaxPt;\\n' +
+        'uniform float uSceneAlpha;\\n' +
+        'uniform float uTime;\\n' +
+        'varying vec3 vColor;\\n' +
         'varying float vAlpha;\\n' +
+        'varying float vSpike;\\n' +
         'void main() {\\n' +
-        '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
-        '  float d = length(p);\\n' +
-        '  if (d > 1.0) discard;\\n' +
-        '  float a = smoothstep(1.0, 0.15, d) * vAlpha;\\n' +
-        '  gl_FragColor = vec4(0.918, 0.902, 0.875, a);\\n' +
-        '}'
+        '  float twinkle = 0.86 + 0.14 * sin(uTime * 1.7 + aPhase * 6.2831);\\n' +
+        '  vColor = aColor;\\n' +
+        '  vAlpha = aAlpha * twinkle * uSceneAlpha;\\n' +
+        '  vSpike = 1.0;\\n' +
+        '  gl_Position = uMvp * vec4(aPos, 1.0);\\n' +
+        '  float w = max(gl_Position.w, 1.0);\\n' +
+        '  float cssDiam = (aSize * uProjScaleY / w) * (uViewportH * 0.5);\\n' +
+        '  gl_PointSize = clamp(cssDiam * uDpr, 14.0 * uDpr, uMaxPt);\\n' +
+        '}',
+        STAR_FS
       );
 
       // ── Program 2: Stage 0 Dotted Fibonacci Globe & Inner Swirl ──
@@ -318,8 +397,8 @@ export function buildCosmosHtml(): string {
         '  vAlpha = aAlpha * uSceneAlpha;\\n' +
         '  gl_Position = uMvp * vec4(aCenter + tilted, 1.0);\\n' +
         '  float w = max(gl_Position.w, 1.0);\\n' +
-        '  float perspSize = aSize * (420.0 / w);\\n' +
-        '  gl_PointSize = clamp(perspSize * uDpr, 1.4 * uDpr, uMaxPt);\\n' +
+        '  float perspSize = aSize * (520.0 / w);\\n' +
+        '  gl_PointSize = clamp(perspSize * uDpr, 1.6 * uDpr, uMaxPt);\\n' +
         '}',
         PREC +
         'varying vec3 vColor;\\n' +
@@ -328,12 +407,12 @@ export function buildCosmosHtml(): string {
         '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
         '  float d = length(p);\\n' +
         '  if (d > 1.0) discard;\\n' +
-        '  float glow = smoothstep(1.0, 0.10, d);\\n' +
+        '  float glow = smoothstep(1.0, 0.08, d);\\n' +
         '  gl_FragColor = vec4(vColor, glow * vAlpha);\\n' +
         '}'
       );
 
-      // ── Program 4: Concentric Orbit Rings & Astrolabe Tracks ─────
+      // ── Program 4: Orbital Tracks (Stage 3+ only) ────────────────
       var lineProg = createProgram(
         'attribute vec3 aPos;\\n' +
         'attribute vec3 aColor;\\n' +
@@ -355,88 +434,113 @@ export function buildCosmosHtml(): string {
         '}'
       );
 
-      // ── Program 5: Matte-Celestial 3D Planets, Stars & Specks ────
+      // ── Program 5: Procedural 3D Textured Planets (Exact FBM Planet Shader) ─
       var planetProg = createProgram(
         'attribute vec3 aPos;\\n' +
         'attribute vec3 aColor;\\n' +
         'attribute float aRadius;\\n' +
         'attribute float aAlpha;\\n' +
+        'attribute float aSeed;\\n' +
         'attribute float aSelected;\\n' +
-        'attribute float aMode;\\n' +
         'uniform mat4 uMvp;\\n' +
-        'uniform mat3 uViewRot;\\n' +
+        'uniform mat4 uView;\\n' +
         'uniform float uProjScaleY;\\n' +
         'uniform float uViewportH;\\n' +
         'uniform float uDpr;\\n' +
         'uniform float uMaxPt;\\n' +
         'uniform float uSceneAlpha;\\n' +
         'varying vec3 vColor;\\n' +
-        'varying float vAlpha;\\n' +
-        'varying float vSelected;\\n' +
-        'varying float vMode;\\n' +
         'varying vec3 vLightDir;\\n' +
+        'varying float vAlpha;\\n' +
+        'varying float vSeed;\\n' +
+        'varying float vSelected;\\n' +
         'void main() {\\n' +
+        '  vec3 starViewPos = (uView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\\n' +
+        '  vec3 planetViewPos = (uView * vec4(aPos, 1.0)).xyz;\\n' +
+        '  vec3 toStar = starViewPos - planetViewPos;\\n' +
+        '  vLightDir = length(toStar) > 0.0001 ? normalize(toStar) : vec3(0.0, 0.0, 1.0);\\n' +
         '  vColor = aColor;\\n' +
         '  vAlpha = aAlpha * uSceneAlpha;\\n' +
+        '  vSeed = aSeed;\\n' +
         '  vSelected = aSelected;\\n' +
-        '  vMode = aMode;\\n' +
-        '  vec3 toCore = length(aPos) > 0.001 ? normalize(-aPos) : vec3(0.0, 0.35, 0.93);\\n' +
-        '  vLightDir = normalize(uViewRot * toCore * 0.78 + vec3(-0.28, 0.42, 0.48));\\n' +
         '  gl_Position = uMvp * vec4(aPos, 1.0);\\n' +
         '  float w = max(gl_Position.w, 1.0);\\n' +
-        '  float cssDiam = (2.0 * (aRadius / 0.58) * uProjScaleY / w) * (uViewportH * 0.5);\\n' +
-        '  float minPx = aMode > 1.5 ? 2.2 : 7.0;\\n' +
-        '  gl_PointSize = clamp(cssDiam * uDpr, minPx * uDpr, uMaxPt);\\n' +
+        '  float cssDiam = (2.0 * (aRadius / 0.78) * uProjScaleY / w) * (uViewportH * 0.5);\\n' +
+        '  gl_PointSize = clamp(cssDiam * uDpr, 11.0 * uDpr, uMaxPt);\\n' +
         '}',
-        PREC +
+        'precision mediump float;\\n' +
         'varying vec3 vColor;\\n' +
-        'varying float vAlpha;\\n' +
-        'varying float vSelected;\\n' +
-        'varying float vMode;\\n' +
         'varying vec3 vLightDir;\\n' +
+        'varying float vAlpha;\\n' +
+        'varying float vSeed;\\n' +
+        'varying float vSelected;\\n' +
+        'uniform float uTime;\\n' +
+        'float hash31(vec3 p) {\\n' +
+        '  p = fract(p * 0.1031);\\n' +
+        '  p += dot(p, p.yzx + 33.33);\\n' +
+        '  return fract((p.x + p.y) * p.z);\\n' +
+        '}\\n' +
+        'float noise3(vec3 p) {\\n' +
+        '  vec3 i = floor(p);\\n' +
+        '  vec3 f = fract(p);\\n' +
+        '  f = f * f * (3.0 - 2.0 * f);\\n' +
+        '  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));\\n' +
+        '  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));\\n' +
+        '  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));\\n' +
+        '  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));\\n' +
+        '  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));\\n' +
+        '  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));\\n' +
+        '  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));\\n' +
+        '  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));\\n' +
+        '  float nx00 = mix(n000, n100, f.x);\\n' +
+        '  float nx10 = mix(n010, n110, f.x);\\n' +
+        '  float nx01 = mix(n001, n101, f.x);\\n' +
+        '  float nx11 = mix(n011, n111, f.x);\\n' +
+        '  float nxy0 = mix(nx00, nx10, f.y);\\n' +
+        '  float nxy1 = mix(nx01, nx11, f.y);\\n' +
+        '  return mix(nxy0, nxy1, f.z);\\n' +
+        '}\\n' +
+        'float fbm(vec3 p) {\\n' +
+        '  float v = 0.0;\\n' +
+        '  float a = 0.5;\\n' +
+        '  for (int i = 0; i < 3; i++) {\\n' +
+        '    v += a * noise3(p);\\n' +
+        '    p = p * 2.05 + vec3(1.7, 9.2, 4.3);\\n' +
+        '    a *= 0.5;\\n' +
+        '  }\\n' +
+        '  return v;\\n' +
+        '}\\n' +
         'void main() {\\n' +
         '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
         '  float r = length(p);\\n' +
         '  if (r > 1.0) discard;\\n' +
-        '  // Mode 2.0 = tiny orbiting satellite speck\\n' +
-        '  if (vMode > 1.5) {\\n' +
-        '    float dotA = smoothstep(1.0, 0.25, r) * vAlpha;\\n' +
-        '    gl_FragColor = vec4(vColor, dotA);\\n' +
+        '  float diskR = 0.78;\\n' +
+        '  if (r > diskR) {\\n' +
+        '    float atmo = exp(-(r - diskR) * 14.0) * (0.28 + 0.35 * vSelected);\\n' +
+        '    gl_FragColor = vec4(mix(vColor, vec3(1.0, 0.96, 0.88), 0.35), atmo * vAlpha);\\n' +
         '    return;\\n' +
         '  }\\n' +
-        '  // Mode 1.0 = luminous glowing folder star\\n' +
-        '  if (vMode > 0.5) {\\n' +
-        '    float core = exp(-r * r * 9.5);\\n' +
-        '    float corona = pow(max(0.0, 1.0 - r), 2.4) * 0.65;\\n' +
-        '    vec3 starCol = mix(vColor, vec3(0.95, 0.93, 0.89), core * 0.72);\\n' +
-        '    gl_FragColor = vec4(starCol, clamp(core + corona, 0.0, 1.0) * vAlpha);\\n' +
-        '    return;\\n' +
-        '  }\\n' +
-        '  // Mode 0.0 = refined matte-celestial 3D planet (no plastic specular hotspot)\\n' +
-        '  float sphereR = 0.58;\\n' +
-        '  vec3 rimTone = mix(vColor, vec3(0.918, 0.902, 0.875), 0.36 + vSelected * 0.44);\\n' +
-        '  if (r <= sphereR) {\\n' +
-        '    vec2 sp = p / sphereR;\\n' +
-        '    float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));\\n' +
-        '    vec3 n = vec3(sp.x, -sp.y, z);\\n' +
-        '    vec3 l = normalize(vLightDir);\\n' +
-        '    float ndl = dot(n, l);\\n' +
-        '    float diff = smoothstep(-0.35, 0.95, ndl);\\n' +
-        '    float terminator = max(0.0, 1.0 - abs(ndl)) * 0.10;\\n' +
-        '    float fresnel = pow(1.0 - max(n.z, 0.0), 3.1);\\n' +
-        '    vec3 darkSide = vColor * 0.16;\\n' +
-        '    vec3 litSide = vColor * 0.96;\\n' +
-        '    vec3 shaded = mix(darkSide, litSide, diff) + rimTone * (terminator + fresnel * (0.28 + vSelected * 0.52));\\n' +
-        '    float aa = 1.0 - smoothstep(sphereR - 0.045, sphereR, r);\\n' +
-        '    float haloT = 1.0 - smoothstep(sphereR - 0.02, 1.0, r);\\n' +
-        '    float haloA = haloT * haloT * (0.14 + vSelected * 0.30);\\n' +
-        '    vec3 col = mix(rimTone, shaded, aa);\\n' +
-        '    gl_FragColor = vec4(col, max(aa, haloA) * vAlpha);\\n' +
-        '  } else {\\n' +
-        '    float t = 1.0 - smoothstep(sphereR, 1.0, r);\\n' +
-        '    float haloA = t * t * (0.14 + vSelected * 0.30) * vAlpha;\\n' +
-        '    gl_FragColor = vec4(rimTone, haloA);\\n' +
-        '  }\\n' +
+        '  vec2 sp = p / diskR;\\n' +
+        '  float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));\\n' +
+        '  vec3 n = vec3(sp.x, -sp.y, z);\\n' +
+        '  float spin = uTime * 0.25 + vSeed * 6.2831;\\n' +
+        '  float cs = cos(spin);\\n' +
+        '  float sn = sin(spin);\\n' +
+        '  vec3 rotN = vec3(n.x * cs - n.z * sn, n.y, n.x * sn + n.z * cs);\\n' +
+        '  float n1 = fbm(rotN * 2.6 + vec3(vSeed * 11.0));\\n' +
+        '  float bands = sin(rotN.y * 9.0 + n1 * 3.2) * 0.5 + 0.5;\\n' +
+        '  float tex = mix(n1, bands, 0.45);\\n' +
+        '  vec3 darkTone = vColor * 0.38;\\n' +
+        '  vec3 brightTone = mix(vColor, vec3(0.98, 0.96, 0.92), 0.38);\\n' +
+        '  vec3 albedo = mix(darkTone, brightTone, smoothstep(0.22, 0.82, tex));\\n' +
+        '  vec3 L = normalize(vLightDir);\\n' +
+        '  float diff = smoothstep(-0.18, 0.85, dot(n, L));\\n' +
+        '  float lit = 0.14 + 0.86 * diff;\\n' +
+        '  float fresnel = pow(1.0 - z, 3.2);\\n' +
+        '  vec3 rimCol = mix(vColor, vec3(1.0, 0.97, 0.9), 0.45);\\n' +
+        '  vec3 finalCol = albedo * lit + rimCol * fresnel * (0.38 + 0.35 * diff + 0.3 * vSelected);\\n' +
+        '  float edge = 1.0 - smoothstep(diskR - 0.04, diskR, r);\\n' +
+        '  gl_FragColor = vec4(finalCol, mix(0.35, 1.0, edge) * vAlpha);\\n' +
         '}'
       );
 
@@ -448,6 +552,21 @@ export function buildCosmosHtml(): string {
         uRotProj: gl.getUniformLocation(starProg, 'uRotProj'),
         uDpr: gl.getUniformLocation(starProg, 'uDpr'),
         uMaxPt: gl.getUniformLocation(starProg, 'uMaxPt')
+      };
+
+      var fgStarLoc = {
+        aPos: gl.getAttribLocation(fgStarProg, 'aPos'),
+        aColor: gl.getAttribLocation(fgStarProg, 'aColor'),
+        aSize: gl.getAttribLocation(fgStarProg, 'aSize'),
+        aAlpha: gl.getAttribLocation(fgStarProg, 'aAlpha'),
+        aPhase: gl.getAttribLocation(fgStarProg, 'aPhase'),
+        uMvp: gl.getUniformLocation(fgStarProg, 'uMvp'),
+        uProjScaleY: gl.getUniformLocation(fgStarProg, 'uProjScaleY'),
+        uViewportH: gl.getUniformLocation(fgStarProg, 'uViewportH'),
+        uDpr: gl.getUniformLocation(fgStarProg, 'uDpr'),
+        uMaxPt: gl.getUniformLocation(fgStarProg, 'uMaxPt'),
+        uSceneAlpha: gl.getUniformLocation(fgStarProg, 'uSceneAlpha'),
+        uTime: gl.getUniformLocation(fgStarProg, 'uTime')
       };
 
       var globeLoc = {
@@ -490,15 +609,16 @@ export function buildCosmosHtml(): string {
         aColor: gl.getAttribLocation(planetProg, 'aColor'),
         aRadius: gl.getAttribLocation(planetProg, 'aRadius'),
         aAlpha: gl.getAttribLocation(planetProg, 'aAlpha'),
+        aSeed: gl.getAttribLocation(planetProg, 'aSeed'),
         aSelected: gl.getAttribLocation(planetProg, 'aSelected'),
-        aMode: gl.getAttribLocation(planetProg, 'aMode'),
         uMvp: gl.getUniformLocation(planetProg, 'uMvp'),
-        uViewRot: gl.getUniformLocation(planetProg, 'uViewRot'),
+        uView: gl.getUniformLocation(planetProg, 'uView'),
         uProjScaleY: gl.getUniformLocation(planetProg, 'uProjScaleY'),
         uViewportH: gl.getUniformLocation(planetProg, 'uViewportH'),
         uDpr: gl.getUniformLocation(planetProg, 'uDpr'),
         uMaxPt: gl.getUniformLocation(planetProg, 'uMaxPt'),
-        uSceneAlpha: gl.getUniformLocation(planetProg, 'uSceneAlpha')
+        uSceneAlpha: gl.getUniformLocation(planetProg, 'uSceneAlpha'),
+        uTime: gl.getUniformLocation(planetProg, 'uTime')
       };
 
       // ── Column-major 4x4 Matrix Math ─────────────────────────────
@@ -602,15 +722,15 @@ export function buildCosmosHtml(): string {
         starData[sBase]     = sr * sphi * Math.cos(th);
         starData[sBase + 1] = sr * u;
         starData[sBase + 2] = sr * sphi * Math.sin(th);
-        starData[sBase + 3] = 1.2 + rand() * 2.0;
-        starData[sBase + 4] = 0.20 + rand() * 0.52;
+        starData[sBase + 3] = 2.4 + rand() * 3.2;
+        starData[sBase + 4] = 0.25 + rand() * 0.55;
       }
       var starBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
       gl.bufferData(gl.ARRAY_BUFFER, starData, gl.STATIC_DRAW);
 
-      // ── Static Stage 0 Dotted Fibonacci Globe (~800) + Inner Swirl (~140) ─
-      var GLOBE_DOTS = 800;
+      // ── Static Stage 0 Dotted Fibonacci Globe (850) + Inner Swirl (140) ─
+      var GLOBE_DOTS = 850;
       var SWIRL_DOTS = 140;
       var GLOBE_TOTAL = GLOBE_DOTS + SWIRL_DOTS;
       var GLOBE_RADIUS = 46;
@@ -658,8 +778,10 @@ export function buildCosmosHtml(): string {
       var galaxyPointCount = 0;
       var lineBuf = gl.createBuffer();
       var planetBuf = gl.createBuffer();
+      var fgStarBuf = gl.createBuffer();
       var lineArray = new Float32Array(0);
       var planetArray = new Float32Array(0);
+      var fgStarArray = new Float32Array(0);
 
       // ── Pooled HTML Labels ───────────────────────────────────────
       var MAX_LABELS = 36;
@@ -688,19 +810,20 @@ export function buildCosmosHtml(): string {
       var activeStage = 'core'; // 'core' | 'galaxies' | 'system' | 'cluster'
       var activeParentId = null;
 
-      var activeAnchor = null; // Center star (Stages 2 & 3+) or Core globe (Stage 0)
+      var activeAnchor = null; // Center sun (Stage 3+ only) or Core globe (Stage 0)
       var levelBodies = [];    // Interactive bodies on the active level
-      var levelRings = [];     // Concentric tracks or equatorial rings
+      var levelRings = [];     // Concentric tracks (Stage 3+ only)
       var selectedEntryId = null;
 
       var driftTime = 0;
+      var totalTime = 0;
       var driftFactor = 1;
       var globeAngle = 0;
       var spinTime = 0;
 
       var baseFitDist = 300;
-      var MIN_DIST = 95;
-      var MAX_DIST = 1150;
+      var MIN_DIST = 60;
+      var MAX_DIST = 1600;
       var DEFAULT_YAW = 0.28;
       var DEFAULT_PITCH = 0.42;
 
@@ -730,6 +853,15 @@ export function buildCosmosHtml(): string {
         sceneAlpha: 1
       };
 
+      function getPortraitFactor() {
+        return Math.max(1.0, (height / Math.max(width, 1)) * 0.62);
+      }
+
+      function updateZoomBounds() {
+        MIN_DIST = Math.max(40, baseFitDist * 0.28);
+        MAX_DIST = Math.max(1200, baseFitDist * 2.15);
+      }
+
       function tiltedCirclePoint(radius, angle, tiltX, tiltZ) {
         var x0 = Math.cos(angle) * radius;
         var z0 = Math.sin(angle) * radius;
@@ -738,12 +870,6 @@ export function buildCosmosHtml(): string {
         var x2 = x0 * Math.cos(tiltZ) - y1 * Math.sin(tiltZ);
         var y2 = x0 * Math.sin(tiltZ) + y1 * Math.cos(tiltZ);
         return [x2, y2, z1];
-      }
-
-      function computeFitDist(maxRadius) {
-        var span = Math.max(90, maxRadius + 32);
-        var minAspect = Math.min(1.0, (width / Math.max(1, height)) * 1.48);
-        return clamp((span * 2.18) / Math.max(0.55, minAspect), 195, 720);
       }
 
       function resolveStageForParent(parentId) {
@@ -756,13 +882,13 @@ export function buildCosmosHtml(): string {
 
       function computeEntryRadius(node) {
         if (typeof node.rating === 'number' && isFinite(node.rating)) {
-          return 5.4 + ((clamp(node.rating, 1, 10) - 1) / 9) * 3.4;
+          return 8.4 + ((clamp(node.rating, 1, 10) - 1) / 9) * 4.4;
         }
-        return 6.6;
+        return 10.2;
       }
 
       function buildStage1GalaxyParticles() {
-        var STARS_PER_GALAXY = 116;
+        var STARS_PER_GALAXY = 200;
         var gCount = levelBodies.length;
         galaxyPointCount = gCount * STARS_PER_GALAXY;
         if (galaxyPointCount === 0) return;
@@ -785,37 +911,37 @@ export function buildCosmosHtml(): string {
 
           var tiltX = galBody.localTiltX;
           var tiltZ = galBody.localTiltZ;
-          var scaleBoost = 0.88 + Math.min(galBody.data.descendantCount || 0, 16) * 0.018;
+          var scaleBoost = 0.90 + Math.min(galBody.data.descendantCount || 0, 16) * 0.015;
 
           for (var p = 0; p < STARS_PER_GALAXY; p++) {
-            var isCore = p < 24;
+            var isCore = p < 35;
             var lx, ly, lz, pSize, pAlpha, cr, cg, cb;
 
             if (isCore) {
-              var crRad = Math.pow(gRand(), 1.6) * 7.2 * scaleBoost;
+              var crRad = Math.pow(gRand(), 1.8) * 5.2 * scaleBoost;
               var cAng = gRand() * Math.PI * 2;
               lx = Math.cos(cAng) * crRad;
               lz = Math.sin(cAng) * crRad;
-              ly = (gRand() - 0.5) * 2.6;
-              cr = lerp(rgb[0], coreTint[0], 0.55);
-              cg = lerp(rgb[1], coreTint[1], 0.55);
-              cb = lerp(rgb[2], coreTint[2], 0.55);
-              pSize = 2.0 + (1 - crRad / 8) * 2.2;
-              pAlpha = 0.62 + (1 - crRad / 8) * 0.34;
+              ly = (gRand() - 0.5) * 2.2;
+              cr = lerp(rgb[0], coreTint[0], 0.72);
+              cg = lerp(rgb[1], coreTint[1], 0.72);
+              cb = lerp(rgb[2], coreTint[2], 0.72);
+              pSize = 2.7 + (1 - crRad / 6.0) * 2.7;
+              pAlpha = 0.85;
             } else {
               var armIdx = p % 2;
-              var tArm = Math.pow((p - 24) / (STARS_PER_GALAXY - 24), 0.85);
-              var armR = (4.5 + tArm * 23.0) * scaleBoost;
-              var armTheta = armIdx * Math.PI + tArm * 3.05 + (gRand() - 0.5) * (0.35 + tArm * 0.32);
-              var scatter = (gRand() - 0.5) * (2.5 + tArm * 3.5);
+              var tArm = (p - 35) / (STARS_PER_GALAXY - 35);
+              var armR = (3.0 * Math.exp(2.06 * tArm)) * scaleBoost;
+              var armTheta = armIdx * Math.PI + tArm * 3.35 + (gRand() - 0.5) * (0.30 + tArm * 0.34);
+              var scatter = (gRand() - 0.5) * (2.2 + tArm * 4.0);
               lx = Math.cos(armTheta) * armR + Math.cos(armTheta + 1.57) * scatter;
               lz = Math.sin(armTheta) * armR + Math.sin(armTheta + 1.57) * scatter;
-              ly = (gRand() - 0.5) * (1.8 + (1 - tArm) * 2.0);
-              cr = lerp(rgb[0], coreTint[0], (1 - tArm) * 0.25);
-              cg = lerp(rgb[1], coreTint[1], (1 - tArm) * 0.25);
-              cb = lerp(rgb[2], coreTint[2], (1 - tArm) * 0.25);
-              pSize = 1.65 + (1 - tArm) * 1.45;
-              pAlpha = (0.35 + (1 - tArm) * 0.50) * (0.75 + gRand() * 0.25);
+              ly = (gRand() - 0.5) * (1.8 + (1 - tArm) * 1.8);
+              cr = lerp(rgb[0], coreTint[0], (1 - tArm) * 0.16);
+              cg = lerp(rgb[1], coreTint[1], (1 - tArm) * 0.16);
+              cb = lerp(rgb[2], coreTint[2], (1 - tArm) * 0.16);
+              pSize = 1.9 + (1 - tArm) * 1.6;
+              pAlpha = 0.55 + (1 - tArm) * 0.25;
             }
 
             gArr[offset++] = galBody.wx;
@@ -838,6 +964,63 @@ export function buildCosmosHtml(): string {
         gl.bufferData(gl.ARRAY_BUFFER, gArr, gl.STATIC_DRAW);
       }
 
+      function computeSpacedPortraitPositions(items, maxX, maxY, maxZ, minDist) {
+        var count = items.length;
+        var pts = [];
+        for (var i = 0; i < count; i++) {
+          var s1 = hashIdToSeed(items[i].id);
+          var s2 = hashIdToSeed(items[i].id + '_y');
+          var colSign = i % 2 === 0 ? -1 : 1;
+          var ty = count === 1 ? 0 : -1 + (2 * i) / (count - 1);
+          pts.push({
+            x: count === 1 ? 0 : clamp(colSign * (maxX * 0.36 + s1 * maxX * 0.56), -maxX, maxX),
+            y: clamp(ty * (maxY * 0.86) + (s2 - 0.5) * 18, -maxY, maxY),
+            z: clamp(Math.sin(i * 2.15 + s1 * 3.14) * (maxZ * 0.82), -maxZ, maxZ)
+          });
+        }
+        for (var pass = 0; pass < 45; pass++) {
+          for (var a = 0; a < count; a++) {
+            for (var b = a + 1; b < count; b++) {
+              var dx = pts[b].x - pts[a].x;
+              var dy = pts[b].y - pts[a].y;
+              var dz = pts[b].z - pts[a].z;
+              var d3 = Math.sqrt(dx * dx + dy * dy + dz * dz);
+              if (d3 < minDist) {
+                var push = (minDist - d3) * 0.55;
+                var nx = d3 > 0.001 ? dx / d3 : (a % 2 === 0 ? 1 : -1);
+                var ny = d3 > 0.001 ? dy / d3 : 0.45;
+                var nz = d3 > 0.001 ? dz / d3 : 0.35;
+                pts[a].x = clamp(pts[a].x - nx * push, -maxX, maxX);
+                pts[a].y = clamp(pts[a].y - ny * push, -maxY, maxY);
+                pts[a].z = clamp(pts[a].z - nz * push, -maxZ, maxZ);
+                pts[b].x = clamp(pts[b].x + nx * push, -maxX, maxX);
+                pts[b].y = clamp(pts[b].y + ny * push, -maxY, maxY);
+                pts[b].z = clamp(pts[b].z + nz * push, -maxZ, maxZ);
+              }
+            }
+          }
+        }
+        return pts;
+      }
+
+      function computeStageDefaultDist() {
+        var portraitFactor = getPortraitFactor();
+        if (activeStage === 'core') {
+          return 225 * portraitFactor;
+        }
+        if (activeStage === 'galaxies') {
+          return 500 * portraitFactor;
+        }
+        if (activeStage === 'system') {
+          return 460 * portraitFactor;
+        }
+        var cCount = levelBodies.length;
+        var maxRing = cCount > 0 ? 56 + (cCount - 1) * 32 : 80;
+        var span = maxRing + 34;
+        var raw = Math.max(250, span / 0.255);
+        return raw * portraitFactor;
+      }
+
       function applyActiveLevel(targetParentId, notifyRN) {
         activeParentId = targetParentId;
         activeStage = resolveStageForParent(targetParentId);
@@ -848,6 +1031,8 @@ export function buildCosmosHtml(): string {
         galaxyPointCount = 0;
 
         if (!rootNode) {
+          baseFitDist = 225 * getPortraitFactor();
+          updateZoomBounds();
           if (notifyRN) {
             postToRN({ type: 'LEVEL_CHANGED', stage: 'core', activeParentId: null });
           }
@@ -855,6 +1040,7 @@ export function buildCosmosHtml(): string {
         }
 
         if (activeStage === 'core') {
+          // Stage 0 ("Me" Core): ONLY the rotating Fibonacci dotted sphere, NO rings
           activeAnchor = {
             data: rootNode,
             wx: 0,
@@ -864,56 +1050,72 @@ export function buildCosmosHtml(): string {
             rgb: PALETTE.coreWhite,
             focusAlpha: 1
           };
-          levelRings.push({
-            cx: 0, cy: 0, cz: 0,
-            r: 68,
-            tiltX: 0.22,
-            tiltZ: -0.14,
-            rgb: PALETTE.sandAmber,
-            baseAlpha: 0.20,
-            segs: 96,
-            ownerId: rootNode.id
-          });
-          baseFitDist = computeFitDist(82);
         } else if (activeStage === 'galaxies') {
+          // Stage 1 (Top-Level Galaxies): bright 200-particle spiral galaxies in portrait box
           var galaxies = childrenByParent[rootNode.id] || [];
           var gCount = galaxies.length;
-          var baseRingR = gCount <= 5 ? 118 : 118 + (gCount - 5) * 18;
+          var gPts = computeSpacedPortraitPositions(galaxies, 78, 125, 60, 62);
 
           for (var gIdx = 0; gIdx < gCount; gIdx++) {
             var gal = galaxies[gIdx];
-            var ang = -Math.PI * 0.5 + (gIdx * Math.PI * 2) / gCount;
-            var radialWave = gCount >= 4 ? (gIdx % 2 === 0 ? -16 : 16) : 0;
-            var gRad = baseRingR + radialWave;
-            var gx = Math.cos(ang) * gRad;
-            var gz = Math.sin(ang) * gRad;
-            var gy = Math.sin(ang * 1.5 + gIdx * 1.1) * 26;
+            var gPos = gPts[gIdx];
 
             levelBodies.push({
               data: gal,
-              wx: gx,
-              wy: gy,
-              wz: gz,
-              radius: 20,
+              wx: gPos.x,
+              wy: gPos.y,
+              wz: gPos.z,
+              radius: 22,
               hitRadius: 42,
               rgb: resolveRefinedRgb(gal, gIdx),
               focusAlpha: 1,
-              mode: 0,
+              isStar: false,
+              starSize: 0,
               orbitR: 0,
-              baseAngle: ang,
+              baseAngle: 0,
               driftSpeed: 0,
               tiltX: 0,
               tiltZ: 0,
-              localTiltX: 0.42 + Math.sin(gIdx * 1.7) * 0.34,
+              localTiltX: 0.44 + Math.sin(gIdx * 1.7) * 0.34,
               localTiltZ: Math.cos(gIdx * 2.1) * 0.38,
-              specCount: 0
+              seedVal: hashIdToSeed(gal.id)
             });
           }
 
           buildStage1GalaxyParticles();
-          baseFitDist = computeFitDist(Math.max(115, baseRingR + 46));
+        } else if (activeStage === 'system') {
+          // Stage 2 (Inside a Galaxy): 3D Star Cluster ONLY (NO orbit rings, NO center sun)
+          var clusterItems = childrenByParent[activeParentId] || [];
+          var sCount = clusterItems.length;
+          var sPts = computeSpacedPortraitPositions(clusterItems, 75, 115, 65, 55);
+
+          for (var sIdx = 0; sIdx < sCount; sIdx++) {
+            var starNode = clusterItems[sIdx];
+            var sPos = sPts[sIdx];
+            var massBoost = Math.min(starNode.descendantCount || 0, 12);
+            var sSeed = hashIdToSeed(starNode.id);
+
+            levelBodies.push({
+              data: starNode,
+              wx: sPos.x,
+              wy: sPos.y,
+              wz: sPos.z,
+              radius: 12 + massBoost * 0.55,
+              hitRadius: 38,
+              rgb: resolveRefinedRgb(starNode, sIdx),
+              focusAlpha: 1,
+              isStar: true,
+              starSize: 28 + massBoost * 1.65,
+              orbitR: 0,
+              baseAngle: 0,
+              driftSpeed: 0,
+              tiltX: 0,
+              tiltZ: 0,
+              seedVal: sSeed
+            });
+          }
         } else {
-          // Stage 2 ('system') or Stage 3+ ('cluster')
+          // Stage 3+ ('cluster' — Inside a Solar System): radiant central star + orbiting procedural planets
           var parentNode = nodesById[activeParentId];
           if (parentNode) {
             activeAnchor = {
@@ -921,27 +1123,27 @@ export function buildCosmosHtml(): string {
               wx: 0,
               wy: 0,
               wz: 0,
-              radius: activeStage === 'system' ? 12 : 9.5,
-              rgb: activeStage === 'system' ? PALETTE.sandAmber : PALETTE.coreWhite,
-              focusAlpha: 0.72
+              radius: 20,
+              starSize: 48,
+              rgb: [0.988, 0.906, 0.725],
+              focusAlpha: 1,
+              seedVal: hashIdToSeed(parentNode.id)
             };
           }
 
           var children = childrenByParent[activeParentId] || [];
           var cCount = children.length;
-          var ringStart = activeStage === 'system' ? 62 : 54;
-          var ringStep = activeStage === 'system' ? 34 : 29;
-          var maxRing = ringStart + Math.max(0, cCount - 1) * ringStep;
 
           for (var cIdx = 0; cIdx < cCount; cIdx++) {
             var child = children[cIdx];
-            var cRingR = ringStart + cIdx * ringStep;
-            var cTiltX = Math.sin(cIdx * 1.8 + 0.6) * 0.24;
-            var cTiltZ = Math.cos(cIdx * 2.2 + 0.3) * 0.20;
-            var cStartAngle = -Math.PI * 0.5 + (cIdx * 2.399); // golden-angle offset prevents clustering!
+            var cRingR = 56 + cIdx * 32;
+            var cTiltX = Math.sin(cIdx * 1.6 + 0.5) * 0.16;
+            var cTiltZ = Math.cos(cIdx * 2.0 + 0.3) * 0.14;
+            var cStartAngle = -Math.PI * 0.5 + (cIdx * Math.PI * 2) / Math.max(1, cCount);
             var isFolder = child.nodeType === 'folder';
             var cRgb = resolveRefinedRgb(child, cIdx);
-            var cRadius = isFolder ? 8.5 : computeEntryRadius(child);
+            var subMass = Math.min(child.descendantCount || 0, 12);
+            var cRadius = isFolder ? 11 : computeEntryRadius(child);
 
             levelRings.push({
               cx: 0, cy: 0, cz: 0,
@@ -949,7 +1151,7 @@ export function buildCosmosHtml(): string {
               tiltX: cTiltX,
               tiltZ: cTiltZ,
               rgb: cRgb,
-              baseAlpha: 0.16,
+              baseAlpha: 0.14,
               segs: 96,
               ownerId: child.id
             });
@@ -963,22 +1165,20 @@ export function buildCosmosHtml(): string {
               hitRadius: 36,
               rgb: cRgb,
               focusAlpha: 1,
-              mode: isFolder ? 1 : 0, // 1 = glowing folder star, 0 = matte planet
+              isStar: isFolder,
+              starSize: isFolder ? (24 + subMass * 1.15) : 0,
               orbitR: cRingR,
               baseAngle: cStartAngle,
               driftSpeed: 0.036 / (1 + cIdx * 0.14),
               tiltX: cTiltX,
               tiltZ: cTiltZ,
-              miniRingR: isFolder ? 14.5 : 0,
-              miniTiltX: cTiltX + 0.36,
-              miniTiltZ: cTiltZ - 0.28,
-              specCount: isFolder ? Math.min(child.descendantCount || 0, 8) : 0
+              seedVal: hashIdToSeed(child.id)
             });
           }
-
-          baseFitDist = computeFitDist(cCount > 0 ? maxRing + 26 : 95);
         }
 
+        baseFitDist = computeStageDefaultDist();
+        updateZoomBounds();
         updateActiveBodyPositions();
 
         if (notifyRN) {
@@ -991,7 +1191,7 @@ export function buildCosmosHtml(): string {
       }
 
       function updateActiveBodyPositions() {
-        if (activeStage === 'core' || activeStage === 'galaxies') return;
+        if (activeStage === 'core' || activeStage === 'galaxies' || activeStage === 'system') return;
 
         for (var i = 0; i < levelBodies.length; i++) {
           var b = levelBodies[i];
@@ -1411,6 +1611,7 @@ export function buildCosmosHtml(): string {
         var targetDrift = (isTouching || selectedEntryId !== null) ? 0 : 1;
         driftFactor = lerp(driftFactor, targetDrift, 1 - Math.exp(-6 * dt));
         driftTime += dt * driftFactor;
+        totalTime += dt;
         globeAngle += dt * 0.13;
         spinTime += dt * 0.16 * driftFactor;
 
@@ -1467,11 +1668,11 @@ export function buildCosmosHtml(): string {
         gl.clearColor(0.016, 0.020, 0.039, 1.0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
         var sceneAlpha = transition.sceneAlpha;
 
-        // ── Draw Call 1: Deep 3D Starfield ────────────────────────
+        // ── Draw Call 1: Deep 3D Starfield (Additive Exact Star Shader) ─
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.useProgram(starProg);
         gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
         gl.enableVertexAttribArray(starLoc.aPos);
@@ -1488,8 +1689,9 @@ export function buildCosmosHtml(): string {
         gl.disableVertexAttribArray(starLoc.aSize);
         gl.disableVertexAttribArray(starLoc.aAlpha);
 
-        // ── Draw Call 2: Stage 0 Dotted Fibonacci Globe ("Me") ───
+        // ── Draw Call 2: Stage 0 Dotted Fibonacci Globe ("Me", Zero Rings) ─
         if (activeStage === 'core') {
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.useProgram(globeProg);
           gl.bindBuffer(gl.ARRAY_BUFFER, globeBuf);
           gl.enableVertexAttribArray(globeLoc.aPos);
@@ -1513,8 +1715,9 @@ export function buildCosmosHtml(): string {
           gl.disableVertexAttribArray(globeLoc.aIsSwirl);
         }
 
-        // ── Draw Call 3: Stage 1 Batched Spiral Particle Galaxies ─
+        // ── Draw Call 3: Stage 1 Batched Spiral Particle Galaxies (Additive) ─
         if (activeStage === 'galaxies' && galaxyPointCount > 0) {
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
           gl.useProgram(galaxyProg);
           gl.bindBuffer(gl.ARRAY_BUFFER, galaxyBuf);
           gl.enableVertexAttribArray(galaxyLoc.aCenter);
@@ -1543,107 +1746,73 @@ export function buildCosmosHtml(): string {
           gl.disableVertexAttribArray(galaxyLoc.aAlpha);
         }
 
-        // ── Draw Call 4: Astrolabe Rings & Sub-Folder Mini Rings ─
-        var miniFolderSegs = 0;
-        if (activeStage === 'system' || activeStage === 'cluster') {
-          for (var mf = 0; mf < levelBodies.length; mf++) {
-            if (levelBodies[mf].miniRingR > 0) miniFolderSegs += 40;
+        // ── Draw Call 4: Crisp Orbital Tracks (Stage 3+ Only) ─────
+        if (activeStage === 'cluster' && levelRings.length > 0) {
+          var totalRingSegs = 0;
+          for (var lr = 0; lr < levelRings.length; lr++) {
+            totalRingSegs += levelRings[lr].segs;
           }
-        }
-        var totalRingSegs = 0;
-        for (var lr = 0; lr < levelRings.length; lr++) {
-          totalRingSegs += levelRings[lr].segs;
-        }
-        var totalLineSegs = totalRingSegs + miniFolderSegs;
-
-        if (totalLineSegs > 0) {
-          var neededFloats = totalLineSegs * 2 * 7;
-          if (lineArray.length < neededFloats) {
-            lineArray = new Float32Array(Math.max(neededFloats, 2048));
-          }
-          var lOff = 0;
-
-          for (var rIdx = 0; rIdx < levelRings.length; rIdx++) {
-            var ring = levelRings[rIdx];
-            var rAlpha = selectedEntryId
-              ? (ring.ownerId === selectedEntryId ? 0.52 : 0.06)
-              : ring.baseAlpha;
-
-            for (var seg = 0; seg < ring.segs; seg++) {
-              var a0 = (seg / ring.segs) * Math.PI * 2;
-              var a1 = ((seg + 1) / ring.segs) * Math.PI * 2;
-              var p0 = tiltedCirclePoint(ring.r, a0, ring.tiltX, ring.tiltZ);
-              var p1 = tiltedCirclePoint(ring.r, a1, ring.tiltX, ring.tiltZ);
-
-              lineArray[lOff++] = ring.cx + p0[0];
-              lineArray[lOff++] = ring.cy + p0[1];
-              lineArray[lOff++] = ring.cz + p0[2];
-              lineArray[lOff++] = ring.rgb[0];
-              lineArray[lOff++] = ring.rgb[1];
-              lineArray[lOff++] = ring.rgb[2];
-              lineArray[lOff++] = rAlpha;
-
-              lineArray[lOff++] = ring.cx + p1[0];
-              lineArray[lOff++] = ring.cy + p1[1];
-              lineArray[lOff++] = ring.cz + p1[2];
-              lineArray[lOff++] = ring.rgb[0];
-              lineArray[lOff++] = ring.rgb[1];
-              lineArray[lOff++] = ring.rgb[2];
-              lineArray[lOff++] = rAlpha;
+          if (totalRingSegs > 0) {
+            var neededFloats = totalRingSegs * 2 * 7;
+            if (lineArray.length < neededFloats) {
+              lineArray = new Float32Array(Math.max(neededFloats, 2048));
             }
-          }
+            var lOff = 0;
 
-          if (activeStage === 'system' || activeStage === 'cluster') {
-            for (var fb = 0; fb < levelBodies.length; fb++) {
-              var folderB = levelBodies[fb];
-              if (!folderB.miniRingR) continue;
-              var mAlpha = selectedEntryId ? 0.08 : 0.28;
-              var mSegs = 40;
-              for (var ms = 0; ms < mSegs; ms++) {
-                var ma0 = (ms / mSegs) * Math.PI * 2;
-                var ma1 = ((ms + 1) / mSegs) * Math.PI * 2;
-                var mp0 = tiltedCirclePoint(folderB.miniRingR, ma0, folderB.miniTiltX, folderB.miniTiltZ);
-                var mp1 = tiltedCirclePoint(folderB.miniRingR, ma1, folderB.miniTiltX, folderB.miniTiltZ);
+            for (var rIdx = 0; rIdx < levelRings.length; rIdx++) {
+              var ring = levelRings[rIdx];
+              var rAlpha = selectedEntryId
+                ? (ring.ownerId === selectedEntryId ? 0.42 : 0.05)
+                : ring.baseAlpha;
 
-                lineArray[lOff++] = folderB.wx + mp0[0];
-                lineArray[lOff++] = folderB.wy + mp0[1];
-                lineArray[lOff++] = folderB.wz + mp0[2];
-                lineArray[lOff++] = folderB.rgb[0];
-                lineArray[lOff++] = folderB.rgb[1];
-                lineArray[lOff++] = folderB.rgb[2];
-                lineArray[lOff++] = mAlpha;
+              for (var seg = 0; seg < ring.segs; seg++) {
+                var a0 = (seg / ring.segs) * Math.PI * 2;
+                var a1 = ((seg + 1) / ring.segs) * Math.PI * 2;
+                var p0 = tiltedCirclePoint(ring.r, a0, ring.tiltX, ring.tiltZ);
+                var p1 = tiltedCirclePoint(ring.r, a1, ring.tiltX, ring.tiltZ);
 
-                lineArray[lOff++] = folderB.wx + mp1[0];
-                lineArray[lOff++] = folderB.wy + mp1[1];
-                lineArray[lOff++] = folderB.wz + mp1[2];
-                lineArray[lOff++] = folderB.rgb[0];
-                lineArray[lOff++] = folderB.rgb[1];
-                lineArray[lOff++] = folderB.rgb[2];
-                lineArray[lOff++] = mAlpha;
+                lineArray[lOff++] = ring.cx + p0[0];
+                lineArray[lOff++] = ring.cy + p0[1];
+                lineArray[lOff++] = ring.cz + p0[2];
+                lineArray[lOff++] = ring.rgb[0];
+                lineArray[lOff++] = ring.rgb[1];
+                lineArray[lOff++] = ring.rgb[2];
+                lineArray[lOff++] = rAlpha;
+
+                lineArray[lOff++] = ring.cx + p1[0];
+                lineArray[lOff++] = ring.cy + p1[1];
+                lineArray[lOff++] = ring.cz + p1[2];
+                lineArray[lOff++] = ring.rgb[0];
+                lineArray[lOff++] = ring.rgb[1];
+                lineArray[lOff++] = ring.rgb[2];
+                lineArray[lOff++] = rAlpha;
               }
             }
-          }
 
-          gl.useProgram(lineProg);
-          gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, lineArray.subarray(0, lOff), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(lineLoc.aPos);
-          gl.enableVertexAttribArray(lineLoc.aColor);
-          gl.enableVertexAttribArray(lineLoc.aAlpha);
-          gl.vertexAttribPointer(lineLoc.aPos, 3, gl.FLOAT, false, 28, 0);
-          gl.vertexAttribPointer(lineLoc.aColor, 3, gl.FLOAT, false, 28, 12);
-          gl.vertexAttribPointer(lineLoc.aAlpha, 1, gl.FLOAT, false, 28, 24);
-          gl.uniformMatrix4fv(lineLoc.uMvp, false, matMvp);
-          gl.uniform1f(lineLoc.uSceneAlpha, sceneAlpha);
-          gl.drawArrays(gl.LINES, 0, totalLineSegs * 2);
-          gl.disableVertexAttribArray(lineLoc.aPos);
-          gl.disableVertexAttribArray(lineLoc.aColor);
-          gl.disableVertexAttribArray(lineLoc.aAlpha);
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            gl.useProgram(lineProg);
+            gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, lineArray.subarray(0, lOff), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(lineLoc.aPos);
+            gl.enableVertexAttribArray(lineLoc.aColor);
+            gl.enableVertexAttribArray(lineLoc.aAlpha);
+            gl.vertexAttribPointer(lineLoc.aPos, 3, gl.FLOAT, false, 28, 0);
+            gl.vertexAttribPointer(lineLoc.aColor, 3, gl.FLOAT, false, 28, 12);
+            gl.vertexAttribPointer(lineLoc.aAlpha, 1, gl.FLOAT, false, 28, 24);
+            gl.uniformMatrix4fv(lineLoc.uMvp, false, matMvp);
+            gl.uniform1f(lineLoc.uSceneAlpha, sceneAlpha);
+            gl.drawArrays(gl.LINES, 0, totalRingSegs * 2);
+            gl.disableVertexAttribArray(lineLoc.aPos);
+            gl.disableVertexAttribArray(lineLoc.aColor);
+            gl.disableVertexAttribArray(lineLoc.aAlpha);
+          }
         }
 
-        // ── Draw Call 5: Matte Planets, Stars & Satellite Specks ──
-        var renderQueue = [];
+        // ── Draw Call 5: Cluster Stars, Central Sun & Procedural Planets ─
+        var planetQueue = [];
+        var fgStarQueue = [];
         var labelTargets = [];
+        var anchorW = Infinity;
 
         if (activeStage === 'core' && activeAnchor) {
           var coreP = projectWorldPoint(0, 0, 0);
@@ -1658,18 +1827,40 @@ export function buildCosmosHtml(): string {
               labelTargets.push({ body: gb, proj: gProj });
             }
           }
+        } else if (activeStage === 'system') {
+          // Stage 2 Star Cluster ONLY (no central sun, no rings)
+          for (var si = 0; si < levelBodies.length; si++) {
+            var sb = levelBodies[si];
+            var stTargetA = !selectedEntryId || selectedEntryId === sb.data.id ? 1.0 : 0.25;
+            sb.focusAlpha = lerp(sb.focusAlpha, stTargetA, 1 - Math.exp(-10 * dt));
+            var sProj = projectWorldPoint(sb.wx, sb.wy, sb.wz);
+            if (!sProj) continue;
+            labelTargets.push({ body: sb, proj: sProj });
+            fgStarQueue.push({
+              wx: sb.wx,
+              wy: sb.wy,
+              wz: sb.wz,
+              rgb: sb.rgb,
+              size: sb.starSize,
+              alpha: sb.focusAlpha,
+              phase: sb.seedVal,
+              w: sProj.w
+            });
+          }
         } else {
-          // Stage 2 ('system') & Stage 3+ ('cluster')
+          // Stage 3+ ('cluster'): Radiant Central Star + Orbiting Procedural 3D Planets
           if (activeAnchor) {
             var aProj = projectWorldPoint(0, 0, 0);
             if (aProj) {
-              renderQueue.push({
-                wx: 0, wy: 0, wz: 0,
+              anchorW = aProj.w;
+              fgStarQueue.push({
+                wx: 0,
+                wy: 0,
+                wz: 0,
                 rgb: activeAnchor.rgb,
-                radius: activeAnchor.radius,
-                alpha: selectedEntryId ? 0.30 : activeAnchor.focusAlpha,
-                selected: 0,
-                mode: 1.0,
+                size: activeAnchor.starSize,
+                alpha: selectedEntryId ? 0.55 : 1.0,
+                phase: activeAnchor.seedVal || 0.25,
                 w: aProj.w
               });
             }
@@ -1684,57 +1875,98 @@ export function buildCosmosHtml(): string {
             if (!cProj) continue;
             labelTargets.push({ body: cb, proj: cProj });
 
-            renderQueue.push({
-              wx: cb.wx,
-              wy: cb.wy,
-              wz: cb.wz,
-              rgb: cb.rgb,
-              radius: cb.radius,
-              alpha: cb.focusAlpha,
-              selected: selectedEntryId === cb.data.id ? 1.0 : 0.0,
-              mode: cb.mode, // 1.0 = folder star, 0.0 = matte planet
-              w: cProj.w
-            });
-
-            // Tiny orbiting satellite specks proportional to folder descendantCount
-            if (cb.specCount > 0) {
-              for (var sp = 0; sp < cb.specCount; sp++) {
-                var sAng = (sp / cb.specCount) * Math.PI * 2 + driftTime * 0.42;
-                var sPos = tiltedCirclePoint(cb.miniRingR, sAng, cb.miniTiltX, cb.miniTiltZ);
-                var swx = cb.wx + sPos[0];
-                var swy = cb.wy + sPos[1];
-                var swz = cb.wz + sPos[2];
-                var sProj = projectWorldPoint(swx, swy, swz);
-                if (!sProj) continue;
-                renderQueue.push({
-                  wx: swx,
-                  wy: swy,
-                  wz: swz,
-                  rgb: PALETTE.coreWhite,
-                  radius: 1.5,
-                  alpha: cb.focusAlpha * 0.78,
-                  selected: 0,
-                  mode: 2.0,
-                  w: sProj.w
-                });
-              }
+            if (cb.isStar) {
+              fgStarQueue.push({
+                wx: cb.wx,
+                wy: cb.wy,
+                wz: cb.wz,
+                rgb: cb.rgb,
+                size: cb.starSize,
+                alpha: cb.focusAlpha,
+                phase: cb.seedVal,
+                w: cProj.w
+              });
+            } else {
+              planetQueue.push({
+                wx: cb.wx,
+                wy: cb.wy,
+                wz: cb.wz,
+                rgb: cb.rgb,
+                radius: cb.radius,
+                alpha: cb.focusAlpha,
+                seed: cb.seedVal,
+                selected: selectedEntryId === cb.data.id ? 1.0 : 0.0,
+                w: cProj.w
+              });
             }
           }
         }
 
-        if (renderQueue.length > 0) {
-          renderQueue.sort(function (a, b) {
+        function drawFgStars() {
+          if (fgStarQueue.length === 0) return;
+          // Stride: aPos(3) + aColor(3) + aSize(1) + aAlpha(1) + aPhase(1) = 9 floats
+          var fFloats = fgStarQueue.length * 9;
+          if (fgStarArray.length < fFloats) {
+            fgStarArray = new Float32Array(Math.max(fFloats, 256));
+          }
+          var fOff = 0;
+          for (var fs = 0; fs < fgStarQueue.length; fs++) {
+            var st = fgStarQueue[fs];
+            fgStarArray[fOff++] = st.wx;
+            fgStarArray[fOff++] = st.wy;
+            fgStarArray[fOff++] = st.wz;
+            fgStarArray[fOff++] = st.rgb[0];
+            fgStarArray[fOff++] = st.rgb[1];
+            fgStarArray[fOff++] = st.rgb[2];
+            fgStarArray[fOff++] = st.size;
+            fgStarArray[fOff++] = st.alpha;
+            fgStarArray[fOff++] = st.phase;
+          }
+
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+          gl.useProgram(fgStarProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, fgStarBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, fgStarArray.subarray(0, fOff), gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(fgStarLoc.aPos);
+          gl.enableVertexAttribArray(fgStarLoc.aColor);
+          gl.enableVertexAttribArray(fgStarLoc.aSize);
+          gl.enableVertexAttribArray(fgStarLoc.aAlpha);
+          gl.enableVertexAttribArray(fgStarLoc.aPhase);
+          gl.vertexAttribPointer(fgStarLoc.aPos, 3, gl.FLOAT, false, 36, 0);
+          gl.vertexAttribPointer(fgStarLoc.aColor, 3, gl.FLOAT, false, 36, 12);
+          gl.vertexAttribPointer(fgStarLoc.aSize, 1, gl.FLOAT, false, 36, 24);
+          gl.vertexAttribPointer(fgStarLoc.aAlpha, 1, gl.FLOAT, false, 36, 28);
+          gl.vertexAttribPointer(fgStarLoc.aPhase, 1, gl.FLOAT, false, 36, 32);
+          gl.uniformMatrix4fv(fgStarLoc.uMvp, false, matMvp);
+          gl.uniform1f(fgStarLoc.uProjScaleY, projScaleY);
+          gl.uniform1f(fgStarLoc.uViewportH, height);
+          gl.uniform1f(fgStarLoc.uDpr, dpr);
+          gl.uniform1f(fgStarLoc.uMaxPt, maxPointSize);
+          gl.uniform1f(fgStarLoc.uSceneAlpha, sceneAlpha);
+          gl.uniform1f(fgStarLoc.uTime, totalTime);
+          gl.drawArrays(gl.POINTS, 0, fgStarQueue.length);
+          gl.disableVertexAttribArray(fgStarLoc.aPos);
+          gl.disableVertexAttribArray(fgStarLoc.aColor);
+          gl.disableVertexAttribArray(fgStarLoc.aSize);
+          gl.disableVertexAttribArray(fgStarLoc.aAlpha);
+          gl.disableVertexAttribArray(fgStarLoc.aPhase);
+        }
+
+        if (planetQueue.length > 0) {
+          planetQueue.sort(function (a, b) {
             return b.w - a.w;
           });
 
-          // Stride: aPos(3) + aColor(3) + aRadius(1) + aAlpha(1) + aSelected(1) + aMode(1) = 10 floats
-          var pFloats = renderQueue.length * 10;
+          // Stride: aPos(3) + aColor(3) + aRadius(1) + aAlpha(1) + aSeed(1) + aSelected(1) = 10 floats
+          var pFloats = planetQueue.length * 10;
           if (planetArray.length < pFloats) {
             planetArray = new Float32Array(Math.max(pFloats, 512));
           }
           var pOff = 0;
-          for (var rq = 0; rq < renderQueue.length; rq++) {
-            var item = renderQueue[rq];
+          var behindSunCount = 0;
+          for (var rq = 0; rq < planetQueue.length; rq++) {
+            var item = planetQueue[rq];
+            if (item.w > anchorW) behindSunCount++;
             planetArray[pOff++] = item.wx;
             planetArray[pOff++] = item.wy;
             planetArray[pOff++] = item.wz;
@@ -1743,39 +1975,51 @@ export function buildCosmosHtml(): string {
             planetArray[pOff++] = item.rgb[2];
             planetArray[pOff++] = item.radius;
             planetArray[pOff++] = item.alpha;
+            planetArray[pOff++] = item.seed;
             planetArray[pOff++] = item.selected;
-            planetArray[pOff++] = item.mode;
           }
 
-          gl.useProgram(planetProg);
+          function bindAndDrawPlanets(startIdx, countIdx) {
+            if (countIdx <= 0) return;
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+            gl.useProgram(planetProg);
+            gl.bindBuffer(gl.ARRAY_BUFFER, planetBuf);
+            gl.enableVertexAttribArray(planetLoc.aPos);
+            gl.enableVertexAttribArray(planetLoc.aColor);
+            gl.enableVertexAttribArray(planetLoc.aRadius);
+            gl.enableVertexAttribArray(planetLoc.aAlpha);
+            gl.enableVertexAttribArray(planetLoc.aSeed);
+            gl.enableVertexAttribArray(planetLoc.aSelected);
+            gl.vertexAttribPointer(planetLoc.aPos, 3, gl.FLOAT, false, 40, 0);
+            gl.vertexAttribPointer(planetLoc.aColor, 3, gl.FLOAT, false, 40, 12);
+            gl.vertexAttribPointer(planetLoc.aRadius, 1, gl.FLOAT, false, 40, 24);
+            gl.vertexAttribPointer(planetLoc.aAlpha, 1, gl.FLOAT, false, 40, 28);
+            gl.vertexAttribPointer(planetLoc.aSeed, 1, gl.FLOAT, false, 40, 32);
+            gl.vertexAttribPointer(planetLoc.aSelected, 1, gl.FLOAT, false, 40, 36);
+            gl.uniformMatrix4fv(planetLoc.uMvp, false, matMvp);
+            gl.uniformMatrix4fv(planetLoc.uView, false, matView);
+            gl.uniform1f(planetLoc.uProjScaleY, projScaleY);
+            gl.uniform1f(planetLoc.uViewportH, height);
+            gl.uniform1f(planetLoc.uDpr, dpr);
+            gl.uniform1f(planetLoc.uMaxPt, maxPointSize);
+            gl.uniform1f(planetLoc.uSceneAlpha, sceneAlpha);
+            gl.uniform1f(planetLoc.uTime, totalTime);
+            gl.drawArrays(gl.POINTS, startIdx, countIdx);
+            gl.disableVertexAttribArray(planetLoc.aPos);
+            gl.disableVertexAttribArray(planetLoc.aColor);
+            gl.disableVertexAttribArray(planetLoc.aRadius);
+            gl.disableVertexAttribArray(planetLoc.aAlpha);
+            gl.disableVertexAttribArray(planetLoc.aSeed);
+            gl.disableVertexAttribArray(planetLoc.aSelected);
+          }
+
           gl.bindBuffer(gl.ARRAY_BUFFER, planetBuf);
           gl.bufferData(gl.ARRAY_BUFFER, planetArray.subarray(0, pOff), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(planetLoc.aPos);
-          gl.enableVertexAttribArray(planetLoc.aColor);
-          gl.enableVertexAttribArray(planetLoc.aRadius);
-          gl.enableVertexAttribArray(planetLoc.aAlpha);
-          gl.enableVertexAttribArray(planetLoc.aSelected);
-          gl.enableVertexAttribArray(planetLoc.aMode);
-          gl.vertexAttribPointer(planetLoc.aPos, 3, gl.FLOAT, false, 40, 0);
-          gl.vertexAttribPointer(planetLoc.aColor, 3, gl.FLOAT, false, 40, 12);
-          gl.vertexAttribPointer(planetLoc.aRadius, 1, gl.FLOAT, false, 40, 24);
-          gl.vertexAttribPointer(planetLoc.aAlpha, 1, gl.FLOAT, false, 40, 28);
-          gl.vertexAttribPointer(planetLoc.aSelected, 1, gl.FLOAT, false, 40, 32);
-          gl.vertexAttribPointer(planetLoc.aMode, 1, gl.FLOAT, false, 40, 36);
-          gl.uniformMatrix4fv(planetLoc.uMvp, false, matMvp);
-          gl.uniformMatrix3fv(planetLoc.uViewRot, false, matViewRot3);
-          gl.uniform1f(planetLoc.uProjScaleY, projScaleY);
-          gl.uniform1f(planetLoc.uViewportH, height);
-          gl.uniform1f(planetLoc.uDpr, dpr);
-          gl.uniform1f(planetLoc.uMaxPt, maxPointSize);
-          gl.uniform1f(planetLoc.uSceneAlpha, sceneAlpha);
-          gl.drawArrays(gl.POINTS, 0, renderQueue.length);
-          gl.disableVertexAttribArray(planetLoc.aPos);
-          gl.disableVertexAttribArray(planetLoc.aColor);
-          gl.disableVertexAttribArray(planetLoc.aRadius);
-          gl.disableVertexAttribArray(planetLoc.aAlpha);
-          gl.disableVertexAttribArray(planetLoc.aSelected);
-          gl.disableVertexAttribArray(planetLoc.aMode);
+          bindAndDrawPlanets(0, behindSunCount);
+          drawFgStars();
+          bindAndDrawPlanets(behindSunCount, planetQueue.length - behindSunCount);
+        } else {
+          drawFgStars();
         }
 
         // ── Pooled GPU-Composited Labels (1-Level Active Bodies) ──
@@ -1804,7 +2048,7 @@ export function buildCosmosHtml(): string {
             titleText = titleText.slice(0, 21) + '…';
           }
 
-          var visualR = activeStage === 'galaxies' ? 24 : lBody.radius;
+          var visualR = activeStage === 'galaxies' ? 24 : activeStage === 'system' ? 14 : lBody.radius;
           var cssRadius = (visualR * projScaleY / Math.max(1, lProj.w)) * (height * 0.5);
           var approxW = titleText.length * 6.8 + 14;
           var lx = clamp(lProj.sx, approxW * 0.5 + 10, width - approxW * 0.5 - 10);
