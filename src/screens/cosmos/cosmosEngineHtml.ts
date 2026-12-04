@@ -1207,9 +1207,16 @@ export function buildCosmosHtml(): string {
         }
       }
 
+      var zoomCooldownUntil = 0;
+
+      function markZoomCooldown() {
+        zoomCooldownUntil = performance.now() + 750;
+      }
+
       function startDiveTransition(targetParentId, focusX, focusY, focusZ) {
         if (transition.mode !== 'idle') return;
         selectedEntryId = null;
+        markZoomCooldown();
         transition.mode = 'outro';
         transition.elapsed = 0;
         transition.duration = 0.20;
@@ -1219,7 +1226,7 @@ export function buildCosmosHtml(): string {
         cam.goalTx = focusX;
         cam.goalTy = focusY;
         cam.goalTz = focusZ;
-        cam.goalDist = Math.max(40, cam.dist * 0.28);
+        cam.goalDist = Math.max(36, cam.dist * 0.28);
         cam.velYaw = 0;
         cam.velPitch = 0;
       }
@@ -1227,6 +1234,7 @@ export function buildCosmosHtml(): string {
       function startWarpOutTransition(targetParentId) {
         if (transition.mode !== 'idle') return;
         selectedEntryId = null;
+        markZoomCooldown();
         transition.mode = 'outro';
         transition.elapsed = 0;
         transition.duration = 0.20;
@@ -1236,9 +1244,81 @@ export function buildCosmosHtml(): string {
         cam.goalTx = 0;
         cam.goalTy = 0;
         cam.goalTz = 0;
-        cam.goalDist = clamp(cam.dist * 1.75, MIN_DIST, MAX_DIST);
+        cam.goalDist = clamp(cam.dist * 1.65, MIN_DIST, MAX_DIST);
         cam.velYaw = 0;
         cam.velPitch = 0;
+      }
+
+      function findFolderNearestScreenCenter(allowFallback) {
+        var cx = width * 0.5;
+        var cy = height * 0.5;
+        var bestWithin160 = null;
+        var best160Dist = 160;
+        var bestAny = null;
+        var bestAnyDist = Infinity;
+
+        for (var i = 0; i < levelBodies.length; i++) {
+          var b = levelBodies[i];
+          if (!b.data || b.data.nodeType !== 'folder') continue;
+          var proj = projectWorldPoint(b.wx, b.wy, b.wz);
+          if (!proj) {
+            if (allowFallback && !bestAny) bestAny = b;
+            continue;
+          }
+          var dCenter = Math.hypot(cx - proj.sx, cy - proj.sy);
+          if (dCenter <= best160Dist) {
+            best160Dist = dCenter;
+            bestWithin160 = b;
+          }
+          if (dCenter < bestAnyDist) {
+            bestAnyDist = dCenter;
+            bestAny = b;
+          }
+        }
+        return bestWithin160 || (allowFallback ? bestAny : null);
+      }
+
+      function checkZoomThresholds() {
+        if (transition.mode !== 'idle') return;
+        if (performance.now() < zoomCooldownUntil) return;
+
+        var diveThreshold = baseFitDist * 0.56;
+        var exitThreshold = baseFitDist * 1.48;
+
+        // Auto-Exit on pinch-out or '-' button when deeper than Stage 0
+        if (activeStage !== 'core' && cam.dist > exitThreshold) {
+          var curParent = activeParentId ? nodesById[activeParentId] : null;
+          var upParentId =
+            activeStage === 'galaxies'
+              ? null
+              : (curParent && curParent.parentId ? curParent.parentId : (rootNode ? rootNode.id : null));
+          if (selectedEntryId) {
+            clearSelection(true);
+          }
+          startWarpOutTransition(upParentId);
+          return;
+        }
+
+        // Auto-Dive on pinch-in or '+' button (strictly into Me or folder nodes)
+        if (!selectedEntryId && cam.dist < diveThreshold) {
+          if (activeStage === 'core') {
+            if (rootNode) {
+              startDiveTransition(rootNode.id, 0, 0, 0);
+            }
+            return;
+          }
+
+          var allowFallback = activeStage === 'galaxies' || activeStage === 'system';
+          var targetFolder = findFolderNearestScreenCenter(allowFallback);
+          if (targetFolder) {
+            startDiveTransition(
+              targetFolder.data.id,
+              targetFolder.wx,
+              targetFolder.wy,
+              targetFolder.wz
+            );
+          }
+        }
       }
 
       function setUniverseNodes(rawNodes) {
@@ -1279,7 +1359,7 @@ export function buildCosmosHtml(): string {
         cam.goalTx = entryBody.wx;
         cam.goalTy = entryBody.wy;
         cam.goalTz = entryBody.wz;
-        cam.goalDist = clamp(Math.min(cam.goalDist, baseFitDist * 0.56), MIN_DIST, MAX_DIST);
+        cam.goalDist = clamp(Math.min(cam.goalDist, baseFitDist * 0.68), MIN_DIST, MAX_DIST);
         cam.velYaw = 0;
         cam.velPitch = 0;
         postToRN({ type: 'SELECT_ENTRY', nodeId: entryBody.data.id });
@@ -1426,11 +1506,41 @@ export function buildCosmosHtml(): string {
           gesture.mode = 'pinch';
           gesture.hadMulti = true;
           var nd = Math.max(10, touchDistance(e.touches[0], e.touches[1]));
+          var pinchDelta = nd - gesture.pinchDist;
           var ratio = gesture.pinchDist / nd;
+          gesture.pinchDist = nd;
+
+          if (transition.mode !== 'idle') {
+            return;
+          }
+
           var nextDist = clamp(cam.goalDist * ratio, MIN_DIST, MAX_DIST);
           cam.goalDist = nextDist;
           cam.dist = nextDist;
-          gesture.pinchDist = nd;
+
+          // Pinch-focal steering toward nearest folder under pinch midpoint
+          if (pinchDelta > 0 && (activeStage === 'galaxies' || activeStage === 'system')) {
+            var midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+            var midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+            var steerTarget = null;
+            var bestMidDist = 140;
+            for (var bi = 0; bi < levelBodies.length; bi++) {
+              var body = levelBodies[bi];
+              if (!body.data || body.data.nodeType !== 'folder') continue;
+              var bProj = projectWorldPoint(body.wx, body.wy, body.wz);
+              if (!bProj) continue;
+              var midD = Math.hypot(midX - bProj.sx, midY - bProj.sy);
+              if (midD <= bestMidDist) {
+                bestMidDist = midD;
+                steerTarget = body;
+              }
+            }
+            if (steerTarget) {
+              cam.goalTx = lerp(cam.goalTx, steerTarget.wx, 0.08);
+              cam.goalTy = lerp(cam.goalTy, steerTarget.wy, 0.08);
+              cam.goalTz = lerp(cam.goalTz, steerTarget.wz, 0.08);
+            }
+          }
         }
       }, { passive: false });
 
@@ -1519,9 +1629,13 @@ export function buildCosmosHtml(): string {
         if (msg.type === 'SET_DATA') {
           setUniverseNodes(msg.nodes || []);
         } else if (msg.type === 'ZOOM_IN') {
-          cam.goalDist = clamp(cam.goalDist / 1.32, MIN_DIST, MAX_DIST);
+          if (transition.mode === 'idle') {
+            cam.goalDist = clamp(cam.goalDist / 1.32, MIN_DIST, MAX_DIST);
+          }
         } else if (msg.type === 'ZOOM_OUT') {
-          cam.goalDist = clamp(cam.goalDist * 1.32, MIN_DIST, MAX_DIST);
+          if (transition.mode === 'idle') {
+            cam.goalDist = clamp(cam.goalDist * 1.32, MIN_DIST, MAX_DIST);
+          }
         } else if (msg.type === 'RESET_CAMERA') {
           resetCamera(true);
         } else if (msg.type === 'CLEAR_SELECTION') {
@@ -1535,6 +1649,7 @@ export function buildCosmosHtml(): string {
           if (transition.mode !== 'idle') {
             transition.mode = 'idle';
             transition.sceneAlpha = 1;
+            markZoomCooldown();
             applyActiveLevel(targetId, true);
             resetCamera(true);
           } else if (nextDepth < curDepth) {
@@ -1588,8 +1703,8 @@ export function buildCosmosHtml(): string {
             cam.goalPitch = DEFAULT_PITCH;
             cam.dist =
               transition.direction === 'in'
-                ? clamp(baseFitDist * 1.48, MIN_DIST, MAX_DIST)
-                : clamp(baseFitDist * 0.62, MIN_DIST, MAX_DIST);
+                ? clamp(baseFitDist * 1.35, MIN_DIST, MAX_DIST)
+                : clamp(baseFitDist * 0.68, MIN_DIST, MAX_DIST);
             cam.goalDist = baseFitDist;
 
             transition.mode = 'intro';
@@ -1604,6 +1719,7 @@ export function buildCosmosHtml(): string {
           if (tIn >= 1) {
             transition.mode = 'idle';
             transition.sceneAlpha = 1;
+            markZoomCooldown();
           }
         }
 
@@ -1664,6 +1780,8 @@ export function buildCosmosHtml(): string {
           cam.tx, cam.ty, cam.tz,
           fovRad, aspect, 10, 4000
         );
+
+        checkZoomThresholds();
 
         gl.clearColor(0.016, 0.020, 0.039, 1.0);
         gl.clear(gl.COLOR_BUFFER_BIT);
