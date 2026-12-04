@@ -88,7 +88,9 @@ export function NodeActionsModal({
                 size={18}
                 color={Colors.text.primary}
               />
-              <Text style={styles.actionLabel}>Rename</Text>
+              <Text style={styles.actionLabel}>
+                {isFolder ? 'Edit Folder' : 'Rename'}
+              </Text>
               <Ionicons
                 name="chevron-forward"
                 size={16}

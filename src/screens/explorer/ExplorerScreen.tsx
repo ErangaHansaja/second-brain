@@ -292,18 +292,38 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     setActiveModal('rename');
   };
 
-  const handleConfirmRename = async (newTitle: string) => {
+  const handleConfirmRename = async (
+    newTitle: string,
+    newDescription: string | null
+  ) => {
     if (!selectedNode) return;
+    const isFolder = selectedNode.nodeType === 'folder';
     try {
       setMutating(true);
-      await updateNode(selectedNode.id, { title: newTitle });
+      if (isFolder) {
+        await updateNode(selectedNode.id, {
+          title: newTitle,
+          description: newDescription,
+        });
+      } else {
+        await updateNode(selectedNode.id, { title: newTitle });
+      }
+      hapticSuccess();
       setActiveModal('none');
       setSelectedNode(null);
       handleRefresh();
-      setBanner({ type: 'info', message: `Renamed to "${newTitle}"` });
+      setBanner({
+        type: 'info',
+        message: isFolder
+          ? `Updated "${newTitle}"`
+          : `Renamed to "${newTitle}"`,
+      });
     } catch (err) {
       setActiveModal('none');
-      showError(err, 'Failed to rename item');
+      showError(
+        err,
+        isFolder ? 'Failed to update folder' : 'Failed to rename item'
+      );
     } finally {
       setMutating(false);
     }
@@ -618,10 +638,12 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         onClose={handleCloseModals}
       />
 
-      {/* Rename Modal */}
+      {/* Rename / Edit Folder Modal */}
       <RenameNodeModal
         visible={activeModal === 'rename'}
+        nodeType={selectedNode?.nodeType}
         initialTitle={selectedNode?.title ?? ''}
+        initialDescription={selectedNode?.description ?? null}
         submitting={mutating}
         onSave={handleConfirmRename}
         onCancel={handleCloseModals}
