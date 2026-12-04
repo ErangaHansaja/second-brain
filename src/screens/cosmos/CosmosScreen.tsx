@@ -567,7 +567,7 @@ export default function CosmosScreen() {
           ) : cosmosStage === 'core' && !loading && !error && rootNode ? (
             <View pointerEvents="none" style={styles.coreHintPill}>
               <Text style={styles.coreHintText}>
-                Tap Me to explore your universe
+                Pinch in or tap Me to enter
               </Text>
             </View>
           ) : null}
