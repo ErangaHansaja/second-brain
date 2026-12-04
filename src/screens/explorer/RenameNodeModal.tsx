@@ -12,31 +12,42 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, FontSize, FontWeight, Radius, Spacing } from '@/theme/tokens';
 import { TextInputField } from '@/components/common/TextInputField';
+import type { NodeType } from '@/types';
 
 export interface RenameNodeModalProps {
   visible: boolean;
+  nodeType?: NodeType;
   initialTitle: string;
+  initialDescription?: string | null;
   submitting?: boolean;
-  onSave: (newTitle: string) => void | Promise<void>;
+  onSave: (
+    newTitle: string,
+    newDescription: string | null
+  ) => void | Promise<void>;
   onCancel: () => void;
 }
 
 export function RenameNodeModal({
   visible,
+  nodeType = 'entry',
   initialTitle,
+  initialDescription = null,
   submitting = false,
   onSave,
   onCancel,
 }: RenameNodeModalProps) {
+  const isFolder = nodeType === 'folder';
   const [title, setTitle] = useState(initialTitle);
+  const [description, setDescription] = useState(initialDescription ?? '');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (visible) {
       setTitle(initialTitle);
+      setDescription(initialDescription ?? '');
       setError(null);
     }
-  }, [visible, initialTitle]);
+  }, [visible, initialTitle, initialDescription]);
 
   const handleSubmit = () => {
     if (submitting) return;
@@ -45,7 +56,13 @@ export function RenameNodeModal({
       setError('Title cannot be empty');
       return;
     }
-    onSave(trimmed);
+    const trimmedDescription = description.trim();
+    const nextDescription = isFolder
+      ? trimmedDescription.length > 0
+        ? trimmedDescription
+        : null
+      : null;
+    onSave(trimmed, nextDescription);
   };
 
   return (
@@ -61,7 +78,9 @@ export function RenameNodeModal({
 
         <View style={styles.card}>
           <View style={styles.header}>
-            <Text style={styles.title}>Rename Item</Text>
+            <Text style={styles.title}>
+              {isFolder ? 'Edit Folder' : 'Rename Item'}
+            </Text>
             <Pressable hitSlop={8} onPress={onCancel} disabled={submitting}>
               <Ionicons name="close" size={20} color={Colors.text.muted} />
             </Pressable>
@@ -74,13 +93,27 @@ export function RenameNodeModal({
               setTitle(text);
               if (error) setError(null);
             }}
-            placeholder="Enter new title..."
+            placeholder={isFolder ? 'Enter folder title...' : 'Enter new title...'}
             autoFocus
             selectTextOnFocus
             error={error}
-            onSubmitEditing={handleSubmit}
+            returnKeyType={isFolder ? 'next' : 'done'}
+            onSubmitEditing={isFolder ? undefined : handleSubmit}
             style={styles.input}
           />
+
+          {isFolder ? (
+            <TextInputField
+              label="Description"
+              value={description}
+              onChangeText={setDescription}
+              placeholder="Short description of this folder (optional)"
+              multiline
+              numberOfLines={3}
+              style={styles.input}
+              inputStyle={styles.descriptionInput}
+            />
+          ) : null}
 
           <View style={styles.actions}>
             <Pressable
@@ -148,6 +181,11 @@ const styles = StyleSheet.create({
   },
   input: {
     marginBottom: Spacing.md,
+  },
+  descriptionInput: {
+    minHeight: 88,
+    maxHeight: 96,
+    textAlignVertical: 'top',
   },
   actions: {
     flexDirection: 'row',

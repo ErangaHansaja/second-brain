@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -48,6 +49,17 @@ export interface ExplorerScreenProps {
 }
 
 type ActiveModal = 'none' | 'actions' | 'rename' | 'move' | 'delete';
+type SortMode = 'alpha' | 'rating' | 'recent';
+
+const SORT_OPTIONS: {
+  key: SortMode;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { key: 'alpha', label: 'A–Z', icon: 'text-outline' },
+  { key: 'rating', label: 'Top Rated', icon: 'star-outline' },
+  { key: 'recent', label: 'Recent', icon: 'time-outline' },
+];
 
 interface FeedbackBanner {
   type: 'info' | 'error';
@@ -66,6 +78,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     initialNodeId ?? null
   );
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [sortMode, setSortMode] = useState<SortMode>('alpha');
   const [refreshKey, setRefreshKey] = useState<number>(0);
   const [seeding, setSeeding] = useState<boolean>(false);
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
@@ -100,6 +113,11 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     }
   }, [initialNodeId]);
 
+  // Reset sort mode when changing folders so folder-only views don't retain entry sorts
+  useEffect(() => {
+    setSortMode('alpha');
+  }, [currentNodeId]);
+
   // Auto-dismiss info banners cleanly
   useEffect(() => {
     if (!banner || banner.type !== 'info') return;
@@ -127,6 +145,49 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     ancestors,
     refresh: refreshAncestors,
   } = useAncestors(currentNodeId);
+
+  const hasEntryChildren = useMemo(
+    () => children.some((child) => child.nodeType === 'entry'),
+    [children]
+  );
+
+  const effectiveSortMode: SortMode =
+    sortMode === 'rating' && !hasEntryChildren ? 'alpha' : sortMode;
+
+  const sortedChildren = useMemo(() => {
+    if (children.length <= 1) return children;
+    return [...children].sort((a, b) => {
+      // Always keep folders ordered above entries
+      if (a.nodeType !== b.nodeType) {
+        return a.nodeType === 'folder' ? -1 : 1;
+      }
+
+      if (effectiveSortMode === 'rating' && a.nodeType === 'entry') {
+        const aRated = a.rating !== null && a.rating !== undefined;
+        const bRated = b.rating !== null && b.rating !== undefined;
+        if (aRated !== bRated) {
+          return bRated ? 1 : -1;
+        }
+        if (aRated && bRated && a.rating !== b.rating) {
+          return (b.rating as number) - (a.rating as number);
+        }
+        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      }
+
+      if (effectiveSortMode === 'recent') {
+        const aTime = Date.parse(a.updatedAt);
+        const bTime = Date.parse(b.updatedAt);
+        if (!Number.isNaN(aTime) && !Number.isNaN(bTime) && bTime !== aTime) {
+          return bTime - aTime;
+        }
+        const isoCmp = b.updatedAt.localeCompare(a.updatedAt);
+        if (isoCmp !== 0) return isoCmp;
+        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      }
+
+      return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+    });
+  }, [children, effectiveSortMode]);
 
   // Recover to root automatically if active node no longer resolves (e.g. backup restore or deletion)
   useEffect(() => {
@@ -231,18 +292,38 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     setActiveModal('rename');
   };
 
-  const handleConfirmRename = async (newTitle: string) => {
+  const handleConfirmRename = async (
+    newTitle: string,
+    newDescription: string | null
+  ) => {
     if (!selectedNode) return;
+    const isFolder = selectedNode.nodeType === 'folder';
     try {
       setMutating(true);
-      await updateNode(selectedNode.id, { title: newTitle });
+      if (isFolder) {
+        await updateNode(selectedNode.id, {
+          title: newTitle,
+          description: newDescription,
+        });
+      } else {
+        await updateNode(selectedNode.id, { title: newTitle });
+      }
+      hapticSuccess();
       setActiveModal('none');
       setSelectedNode(null);
       handleRefresh();
-      setBanner({ type: 'info', message: `Renamed to "${newTitle}"` });
+      setBanner({
+        type: 'info',
+        message: isFolder
+          ? `Updated "${newTitle}"`
+          : `Renamed to "${newTitle}"`,
+      });
     } catch (err) {
       setActiveModal('none');
-      showError(err, 'Failed to rename item');
+      showError(
+        err,
+        isFolder ? 'Failed to update folder' : 'Failed to rename item'
+      );
     } finally {
       setMutating(false);
     }
@@ -391,6 +472,51 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         />
       ) : null}
 
+      {/* Sort Controls (hidden when folder has <= 1 child; Top Rated shown only if entries exist) */}
+      {children.length > 1 ? (
+        <View style={styles.sortBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.sortBarContent}>
+            {SORT_OPTIONS.filter(
+              (option) => option.key !== 'rating' || hasEntryChildren
+            ).map((option) => {
+              const active = effectiveSortMode === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  onPress={() => {
+                    hapticLight();
+                    setSortMode(option.key);
+                  }}
+                  style={({ pressed }) => [
+                    styles.sortPill,
+                    active && styles.sortPillActive,
+                    pressed && styles.sortPillPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Sort items by ${option.label}`}>
+                  <Ionicons
+                    name={option.icon}
+                    size={12}
+                    color={active ? Colors.tier.core : Colors.text.secondary}
+                  />
+                  <Text
+                    style={[
+                      styles.sortPillText,
+                      active && styles.sortPillTextActive,
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
       {/* Inline Feedback / Error Banner */}
       {banner || activeError ? (
         <View
@@ -448,7 +574,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
       ) : (
         <FlatList
           key={viewMode}
-          data={children}
+          data={sortedChildren}
           keyExtractor={(item) => item.id}
           numColumns={viewMode === 'grid' ? 2 : 1}
           columnWrapperStyle={
@@ -512,10 +638,12 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         onClose={handleCloseModals}
       />
 
-      {/* Rename Modal */}
+      {/* Rename / Edit Folder Modal */}
       <RenameNodeModal
         visible={activeModal === 'rename'}
+        nodeType={selectedNode?.nodeType}
         initialTitle={selectedNode?.title ?? ''}
+        initialDescription={selectedNode?.description ?? null}
         submitting={mutating}
         onSave={handleConfirmRename}
         onCancel={handleCloseModals}
@@ -595,6 +723,46 @@ const styles = StyleSheet.create({
   iconButtonPressed: {
     borderColor: Colors.border.active,
     backgroundColor: Colors.bg.elevated,
+  },
+  sortBar: {
+    flexGrow: 0,
+    backgroundColor: Colors.bg.void,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border.subtle,
+    paddingVertical: Spacing.xs + 2,
+  },
+  sortBarContent: {
+    paddingHorizontal: Spacing.md,
+    gap: Spacing.xs + 2,
+    alignItems: 'center',
+  },
+  sortPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: Spacing.xs + 1,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.bg.surface,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+  },
+  sortPillActive: {
+    borderColor: Colors.border.active,
+    backgroundColor: 'rgba(245, 166, 35, 0.12)',
+  },
+  sortPillPressed: {
+    opacity: 0.85,
+  },
+  sortPillText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
+  },
+  sortPillTextActive: {
+    color: Colors.tier.core,
+    fontWeight: FontWeight.bold,
   },
   banner: {
     flexDirection: 'row',
