@@ -17,7 +17,14 @@ import {
   Spacing,
   tierColor,
 } from '@/theme/tokens';
+import { STATUS_PRESETS, type StatusConfig } from '@/constants/statuses';
 import type { ParsedNode } from '@/types';
+
+function withHexAlpha(color: string, alphaHex: string): string {
+  return /^#[0-9A-Fa-f]{6}$/.test(color)
+    ? `${color}${alphaHex}`
+    : 'rgba(255, 255, 255, 0.06)';
+}
 
 export interface NodeCardProps {
   node: ParsedNode;
@@ -42,6 +49,43 @@ export function NodeCard({
 
   const defaultIcon = isFolder ? 'folder-outline' : 'document-text-outline';
   const iconName = (node.icon || defaultIcon) as keyof typeof Ionicons.glyphMap;
+
+  const statusConfig: StatusConfig | null =
+    !isFolder && node.status && node.status in STATUS_PRESETS
+      ? STATUS_PRESETS[node.status as keyof typeof STATUS_PRESETS]
+      : null;
+
+  const hasRating =
+    !isFolder && node.rating !== null && node.rating !== undefined;
+
+  const statusPill = statusConfig ? (
+    <View
+      style={[
+        styles.statusBadge,
+        {
+          backgroundColor: withHexAlpha(statusConfig.color, '1A'),
+          borderColor: withHexAlpha(statusConfig.color, '4D'),
+        },
+      ]}>
+      <Ionicons
+        name={statusConfig.icon as keyof typeof Ionicons.glyphMap}
+        size={10}
+        color={statusConfig.color}
+      />
+      <Text
+        style={[styles.statusText, { color: statusConfig.color }]}
+        numberOfLines={1}>
+        {statusConfig.label}
+      </Text>
+    </View>
+  ) : null;
+
+  const ratingPill = hasRating ? (
+    <View style={styles.ratingBadge}>
+      <Ionicons name="star" size={10} color={Colors.tier.core} />
+      <Text style={styles.ratingText}>{node.rating} / 10</Text>
+    </View>
+  ) : null;
 
   if (viewMode === 'grid') {
     return (
@@ -71,10 +115,10 @@ export function NodeCard({
             </Text>
           ) : null}
 
-          {!isFolder && node.rating !== null && node.rating !== undefined ? (
-            <View style={styles.ratingBadge}>
-              <Ionicons name="star" size={10} color={Colors.tier.core} />
-              <Text style={styles.ratingText}>{node.rating} / 10</Text>
+          {!isFolder && (statusPill || ratingPill) ? (
+            <View style={styles.gridBadgesRow}>
+              {statusPill}
+              {ratingPill}
             </View>
           ) : null}
         </View>
@@ -125,10 +169,10 @@ export function NodeCard({
             </>
           ) : (
             <>
-              {node.rating !== null && node.rating !== undefined ? (
-                <View style={styles.ratingBadge}>
-                  <Ionicons name="star" size={10} color={Colors.tier.core} />
-                  <Text style={styles.ratingText}>{node.rating} / 10</Text>
+              {statusPill || ratingPill ? (
+                <View style={styles.listEntryBadgesCol}>
+                  {statusPill}
+                  {ratingPill}
                 </View>
               ) : null}
               <Ionicons
@@ -197,11 +241,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.xs,
+    flexShrink: 0,
+  },
+  listEntryBadgesCol: {
+    alignItems: 'flex-end',
+    gap: 4,
   },
   metadataText: {
     fontFamily: FontFamily.mono,
     fontSize: FontSize.xs,
     color: Colors.text.secondary,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    maxWidth: '100%',
+  },
+  statusText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    flexShrink: 1,
   },
   ratingBadge: {
     flexDirection: 'row',
@@ -222,7 +287,7 @@ const styles = StyleSheet.create({
   },
   gridContainer: {
     flex: 1,
-    minHeight: 124,
+    minHeight: 128,
     backgroundColor: Colors.bg.surface,
     borderColor: Colors.border.subtle,
     borderWidth: 1,
@@ -252,6 +317,12 @@ const styles = StyleSheet.create({
   },
   gridBottom: {
     marginTop: Spacing.sm,
+    gap: Spacing.xs,
+  },
+  gridBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: Spacing.xs,
   },
 });
