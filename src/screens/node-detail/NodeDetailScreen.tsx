@@ -371,7 +371,10 @@ export default function NodeDetailScreen({
               current={node.title}
               onPress={(ancestorId) =>
                 attemptNavigation(() =>
-                  router.replace(`/?nodeId=${ancestorId}` as any)
+                  router.navigate({
+                    pathname: '/(tabs)/explorer',
+                    params: { nodeId: ancestorId },
+                  } as any)
                 )
               }
             />

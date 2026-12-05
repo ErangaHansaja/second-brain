@@ -44,7 +44,7 @@ export default function SearchScreen() {
     results,
     loading,
     error,
-  } = useSearch(250, {
+  } = useSearch(150, {
     nodeType: nodeTypeFilter,
     status: statusFilter,
   });
@@ -112,7 +112,7 @@ export default function SearchScreen() {
       router.push(`/node/${item.id}` as any);
     } else {
       router.navigate({
-        pathname: '/(tabs)',
+        pathname: '/(tabs)/explorer',
         params: { nodeId: item.id },
       } as any);
     }

@@ -1,5 +1,6 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { DatabaseProvider } from '@/components/providers/DatabaseProvider';
 import { Colors } from '@/theme/tokens';
@@ -23,6 +24,7 @@ export default function RootLayout() {
       <ThemeProvider value={ObsidianTheme}>
         <DatabaseProvider>
           <StatusBar style="light" />
+          <NavigationBar style="light" />
           <Stack
             screenOptions={{
               headerShown: false,

@@ -4,6 +4,7 @@ import { db, expoDb } from './client';
 import { nodes, type Node, type NewNode } from './schema';
 import { Colors } from '../theme/tokens';
 import { STARTER_TEMPLATES } from '../constants/starterTemplates';
+import { scoreFuzzyMatch } from '../utils/fuzzySearch';
 import type {
   BreadcrumbItem,
   CreateNodeInput,
@@ -498,10 +499,70 @@ export async function getMoveTargets(
     }));
 }
 
+function buildBreadcrumbFromMap(
+  node: ParsedNode,
+  nodeById: Map<string, ParsedNode>
+): BreadcrumbItem[] {
+  const chain: BreadcrumbItem[] = [];
+  const seen = new Set<string>([node.id]);
+  let parentId = node.parentId;
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const ancestor = nodeById.get(parentId);
+    if (!ancestor) break;
+    chain.push({
+      id: ancestor.id,
+      title: ancestor.title,
+      depth: ancestor.depth,
+    });
+    parentId = ancestor.parentId;
+  }
+  chain.reverse();
+  return chain;
+}
+
+function scoreNodeCandidate(query: string, node: ParsedNode): number {
+  const titleScore = scoreFuzzyMatch(query, node.title);
+
+  let maxTagScore = 0;
+  for (const tag of node.tags) {
+    const tagMatch = scoreFuzzyMatch(query, tag);
+    if (tagMatch > maxTagScore) maxTagScore = tagMatch;
+  }
+  if (node.tags.length > 1) {
+    const joinedTagsMatch = scoreFuzzyMatch(query, node.tags.join(' '));
+    if (joinedTagsMatch > maxTagScore) maxTagScore = joinedTagsMatch;
+  }
+  const tagsScore = maxTagScore * 0.75;
+
+  const descScore = node.description
+    ? scoreFuzzyMatch(query, node.description) * 0.6
+    : 0;
+
+  let maxMetaScore = 0;
+  for (const [key, value] of Object.entries(node.metadata)) {
+    const keyMatch = scoreFuzzyMatch(query, key);
+    if (keyMatch > maxMetaScore) maxMetaScore = keyMatch;
+    if (value !== null && value !== undefined) {
+      const valueText = typeof value === 'string' ? value : String(value);
+      const valueMatch = scoreFuzzyMatch(query, valueText);
+      if (valueMatch > maxMetaScore) maxMetaScore = valueMatch;
+    }
+  }
+  const metaScore = maxMetaScore * 0.55;
+
+  const notesScore = node.notes
+    ? scoreFuzzyMatch(query, node.notes) * 0.5
+    : 0;
+
+  return Math.max(titleScore, tagsScore, descScore, metaScore, notesScore);
+}
+
 /**
- * Searches nodes across title, notes, status, tags, and metadata using LIKE,
+ * Searches nodes with pure-TypeScript fuzzy matching across title, parsed tags,
+ * description, parsed metadata, and notes (weighted and ranked by relevance),
  * or lists matching entries when a status filter is active without a query.
- * Returns up to 50 results ordered by updated_at DESC with ancestor breadcrumbs.
+ * Returns up to 50 results with ancestor breadcrumbs.
  */
 export async function searchNodes(
   query: string,
@@ -516,56 +577,79 @@ export async function searchNodes(
     return [];
   }
 
-  const conditions: string[] = ['depth > 0'];
-  const params: (string | number)[] = [];
+  if (!hasQuery && statusFilter) {
+    const conditions: string[] = ['depth > 0', 'status = ?'];
+    const params: string[] = [statusFilter];
+    if (nodeTypeFilter) {
+      conditions.push('node_type = ?');
+      params.push(nodeTypeFilter);
+    } else {
+      conditions.push("node_type = 'entry'");
+    }
 
-  if (hasQuery) {
-    const pattern = `%${trimmed}%`;
-    conditions.push(
-      '(title LIKE ? OR notes LIKE ? OR status LIKE ? OR tags LIKE ? OR metadata LIKE ?)'
-    );
-    params.push(pattern, pattern, pattern, pattern, pattern);
+    const sqlQuery = `
+      SELECT ${ALIASED_COLUMNS}
+      FROM nodes
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY updated_at DESC
+      LIMIT 50;
+    `;
+
+    const rows = expoDb.getAllSync<RawNodeRow>(sqlQuery, params);
+    const results: SearchResult[] = [];
+    for (const row of rows) {
+      const parsed = parseNode(row);
+      const ancestors = await getAncestors(row.id);
+      const breadcrumb: BreadcrumbItem[] = ancestors.map(a => ({
+        id: a.id,
+        title: a.title,
+        depth: a.depth,
+      }));
+      results.push({
+        ...parsed,
+        breadcrumb,
+      });
+    }
+    return results;
   }
 
-  if (statusFilter) {
-    conditions.push('status = ?');
-    params.push(statusFilter);
-    if (!nodeTypeFilter) {
-      conditions.push("node_type = 'entry'");
+  const allRows = expoDb.getAllSync<RawNodeRow>(
+    `SELECT ${ALIASED_COLUMNS} FROM nodes;`
+  );
+  const nodeById = new Map<string, ParsedNode>();
+  const parsedNodes: ParsedNode[] = [];
+  for (const row of allRows) {
+    const parsed = parseNode(row);
+    nodeById.set(parsed.id, parsed);
+    parsedNodes.push(parsed);
+  }
+
+  const scored: { node: ParsedNode; score: number }[] = [];
+  for (const node of parsedNodes) {
+    if (node.depth <= 0) continue;
+    if (statusFilter) {
+      if (node.status !== statusFilter) continue;
+      if (!nodeTypeFilter && node.nodeType !== 'entry') continue;
+    }
+    if (nodeTypeFilter && node.nodeType !== nodeTypeFilter) continue;
+
+    const score = scoreNodeCandidate(trimmed, node);
+    if (score > 0) {
+      scored.push({ node, score });
     }
   }
 
-  if (nodeTypeFilter) {
-    conditions.push('node_type = ?');
-    params.push(nodeTypeFilter);
-  }
-
-  const sqlQuery = `
-    SELECT ${ALIASED_COLUMNS}
-    FROM nodes
-    WHERE ${conditions.join(' AND ')}
-    ORDER BY updated_at DESC
-    LIMIT 50;
-  `;
-
-  const rows = expoDb.getAllSync<RawNodeRow>(sqlQuery, params);
-
-  const results: SearchResult[] = [];
-  for (const row of rows) {
-    const parsed = parseNode(row);
-    const ancestors = await getAncestors(row.id);
-    const breadcrumb: BreadcrumbItem[] = ancestors.map(a => ({
-      id: a.id,
-      title: a.title,
-      depth: a.depth,
-    }));
-    results.push({
-      ...parsed,
-      breadcrumb,
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.node.title.localeCompare(b.node.title, undefined, {
+      sensitivity: 'base',
     });
-  }
+  });
 
-  return results;
+  return scored.slice(0, 50).map(({ node }) => ({
+    ...node,
+    breadcrumb: buildBreadcrumbFromMap(node, nodeById),
+  }));
 }
 
 // ── Starter Seeding, Stats & Backup Export/Import ──────────────────

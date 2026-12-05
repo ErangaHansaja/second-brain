@@ -8,10 +8,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 import { useAllNodes } from '@/hooks';
+import { STATUS_PRESETS, type StatusConfig } from '@/constants/statuses';
 import type { ParsedNode } from '@/types';
 import {
   Colors,
@@ -25,12 +26,13 @@ import {
   buildCosmosGraphData,
   type CosmosNode,
 } from '@/utils/cosmosLayout';
-import { hapticLight } from '@/utils/haptics';
+import { hapticLight, hapticSelection } from '@/utils/haptics';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { EmptyState } from '@/components/common/EmptyState';
 import {
   buildCosmosHtml,
   type CosmosEngineNode,
+  type CosmosSpotlightFilter,
   type CosmosStage,
 } from './cosmosEngineHtml';
 import { CosmosInspectorCard } from './CosmosInspectorCard';
@@ -45,6 +47,7 @@ interface BreadcrumbScrollHandle {
 
 type OutgoingWebViewCommand =
   | { type: 'SET_DATA'; nodes: CosmosEngineNode[] }
+  | { type: 'SET_FILTER'; filter: CosmosSpotlightFilter }
   | { type: 'ZOOM_IN' }
   | { type: 'ZOOM_OUT' }
   | { type: 'RESET_CAMERA' }
@@ -57,6 +60,60 @@ interface IncomingWebViewMessage {
   nodeId?: string;
   stage?: CosmosStage;
   activeParentId?: string | null;
+  zoomedIn?: boolean;
+}
+
+const SPOTLIGHT_OPTIONS: { key: CosmosSpotlightFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'active', label: 'Active' },
+  { key: 'top', label: 'Top' },
+];
+
+const OBSIDIAN_HUD_BG = 'rgba(8, 10, 18, 0.78)';
+const OBSIDIAN_HUD_BORDER = 'rgba(255, 255, 255, 0.08)';
+
+function formatStarInspectSubtitle(node: ParsedNode): string {
+  const parts: string[] = [];
+
+  if (node.status) {
+    const preset = Object.prototype.hasOwnProperty.call(
+      STATUS_PRESETS,
+      node.status
+    )
+      ? (STATUS_PRESETS as Record<string, StatusConfig>)[node.status]
+      : undefined;
+    parts.push(preset ? preset.label : node.status);
+  }
+
+  if (typeof node.rating === 'number' && Number.isFinite(node.rating)) {
+    parts.push(`${node.rating}/10`);
+  }
+
+  const meta = node.metadata;
+  if (meta && typeof meta === 'object') {
+    const progressKeys = new Set([
+      'progress',
+      'episodes',
+      'episode',
+      'chapters',
+      'chapter',
+      'volumes',
+      'volume',
+      'watched',
+      'read',
+    ]);
+    for (const [k, v] of Object.entries(meta)) {
+      if (v === null || v === undefined) continue;
+      const raw = String(v).trim();
+      if (!raw) continue;
+      if (progressKeys.has(k.toLowerCase()) || /^\d+\s*\/\s*\d+$/.test(raw)) {
+        parts.push(raw);
+        break;
+      }
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : 'Entry';
 }
 
 export default function CosmosScreen() {
@@ -64,10 +121,14 @@ export default function CosmosScreen() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [cosmosStage, setCosmosStage] = useState<CosmosStage>('core');
   const [activeParentId, setActiveParentId] = useState<string | null>(null);
+  const [spotlightFilter, setSpotlightFilter] =
+    useState<CosmosSpotlightFilter>('all');
+  const [isSkyZoomedIn, setIsSkyZoomedIn] = useState<boolean>(false);
 
+  const isFocused = useIsFocused();
   const webViewRef = useRef<CosmosWebViewHandle | null>(null);
   const webViewReadyRef = useRef<boolean>(false);
-  const isFocusedRef = useRef<boolean>(true);
+  const isFocusedRef = useRef<boolean>(isFocused);
   const scrollRef = useRef<BreadcrumbScrollHandle | null>(null);
 
   const htmlSource = useMemo(() => ({ html: buildCosmosHtml() }), []);
@@ -112,6 +173,11 @@ export default function CosmosScreen() {
     return nodes.filter((n) => n.parentId === activeParentId);
   }, [cosmosStage, activeParentId, nodes, rootNode]);
 
+  const hasEntriesInLevel = useMemo(
+    () => currentLevelChildren.some((child) => child.nodeType === 'entry'),
+    [currentLevelChildren]
+  );
+
   const levelCountLabel = useMemo(() => {
     const count = currentLevelChildren.length;
     if (cosmosStage === 'core') {
@@ -141,6 +207,7 @@ export default function CosmosScreen() {
   const cosmosStageRef = useRef<CosmosStage>(cosmosStage);
   const activeParentIdRef = useRef<string | null>(activeParentId);
   const breadcrumbsRef = useRef<ParsedNode[]>(breadcrumbs);
+  const spotlightFilterRef = useRef<CosmosSpotlightFilter>(spotlightFilter);
 
   useEffect(() => {
     latestEngineNodesRef.current = graph.engineNodes;
@@ -162,6 +229,10 @@ export default function CosmosScreen() {
     breadcrumbsRef.current = breadcrumbs;
   }, [breadcrumbs]);
 
+  useEffect(() => {
+    spotlightFilterRef.current = spotlightFilter;
+  }, [spotlightFilter]);
+
   const postCommand = useCallback((command: OutgoingWebViewCommand) => {
     try {
       webViewRef.current?.postMessage(JSON.stringify(command));
@@ -169,6 +240,13 @@ export default function CosmosScreen() {
       // WebView may not be mounted yet
     }
   }, []);
+
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+    if (webViewReadyRef.current) {
+      postCommand({ type: 'SET_ACTIVE', active: isFocused });
+    }
+  }, [isFocused, postCommand]);
 
   // Push fresh SQLite nodes whenever WebView becomes ready or nodes update
   useEffect(() => {
@@ -185,6 +263,8 @@ export default function CosmosScreen() {
         setCosmosStage('core');
         setActiveParentId(null);
         setSelectedNodeId(null);
+        setSpotlightFilter('all');
+        setIsSkyZoomedIn(false);
         if (webViewReadyRef.current) {
           postCommand({ type: 'NAVIGATE_TO_LEVEL', parentId: null });
         }
@@ -209,6 +289,8 @@ export default function CosmosScreen() {
     (parentId: string | null) => {
       hapticLight();
       setSelectedNodeId(null);
+      setSpotlightFilter('all');
+      setIsSkyZoomedIn(false);
       postCommand({ type: 'NAVIGATE_TO_LEVEL', parentId });
     },
     [postCommand]
@@ -231,6 +313,7 @@ export default function CosmosScreen() {
       isFocusedRef.current = true;
       refresh();
       setSelectedNodeId(null);
+      setIsSkyZoomedIn(false);
       if (webViewReadyRef.current) {
         postCommand({ type: 'SET_ACTIVE', active: true });
         postCommand({ type: 'RESET_CAMERA' });
@@ -286,6 +369,15 @@ export default function CosmosScreen() {
               parentId: activeParentIdRef.current,
             });
           }
+          if (
+            cosmosStageRef.current === 'cluster' &&
+            spotlightFilterRef.current !== 'all'
+          ) {
+            postCommand({
+              type: 'SET_FILTER',
+              filter: spotlightFilterRef.current,
+            });
+          }
           postCommand({
             type: 'SET_ACTIVE',
             active: isFocusedRef.current,
@@ -293,24 +385,41 @@ export default function CosmosScreen() {
         } else if (parsed.type === 'LEVEL_CHANGED' && parsed.stage) {
           const nextStage = parsed.stage;
           const nextParentId = parsed.activeParentId ?? null;
-          if (
+          const changed =
             cosmosStageRef.current !== nextStage ||
-            activeParentIdRef.current !== nextParentId
-          ) {
+            activeParentIdRef.current !== nextParentId;
+          if (changed) {
             hapticLight();
+            setSpotlightFilter('all');
+            setIsSkyZoomedIn(false);
+            setSelectedNodeId(null);
           }
-          setSelectedNodeId(null);
           setCosmosStage(nextStage);
           setActiveParentId(nextParentId);
-        } else if (parsed.type === 'SELECT_ENTRY' && parsed.nodeId) {
+        } else if (
+          (parsed.type === 'SELECT_STAR' || parsed.type === 'SELECT_ENTRY') &&
+          parsed.nodeId
+        ) {
           hapticLight();
           setSelectedNodeId(parsed.nodeId);
         } else if (parsed.type === 'CLEAR_SELECTION') {
           setSelectedNodeId(null);
+        } else if (parsed.type === 'ZOOM_STATE') {
+          setIsSkyZoomedIn(Boolean(parsed.zoomedIn));
         }
       } catch {
         // Ignore malformed messages
       }
+    },
+    [postCommand]
+  );
+
+  const handleSelectFilter = useCallback(
+    (filter: CosmosSpotlightFilter) => {
+      if (filter === spotlightFilterRef.current) return;
+      hapticSelection();
+      setSpotlightFilter(filter);
+      postCommand({ type: 'SET_FILTER', filter });
     },
     [postCommand]
   );
@@ -328,6 +437,7 @@ export default function CosmosScreen() {
   const handleRecenter = useCallback(() => {
     hapticLight();
     setSelectedNodeId(null);
+    setIsSkyZoomedIn(false);
     postCommand({ type: 'RESET_CAMERA' });
   }, [postCommand]);
 
@@ -338,6 +448,7 @@ export default function CosmosScreen() {
 
   const handleOpenSelected = useCallback((item: CosmosNode) => {
     if (item.node.nodeType === 'entry') {
+      hapticLight();
       router.push(`/node/${item.node.id}` as any);
     }
   }, []);
@@ -346,7 +457,7 @@ export default function CosmosScreen() {
     if (!activeParentId) return;
     hapticLight();
     router.navigate({
-      pathname: '/(tabs)',
+      pathname: '/(tabs)/explorer',
       params: { nodeId: activeParentId },
     } as any);
   }, [activeParentId]);
@@ -356,6 +467,20 @@ export default function CosmosScreen() {
     !error &&
     cosmosStage !== 'core' &&
     currentLevelChildren.length === 0;
+
+  const showSpotlightFilter =
+    cosmosStage === 'cluster' &&
+    hasEntriesInLevel &&
+    !loading &&
+    !error;
+
+  const showObservatoryHint =
+    cosmosStage === 'cluster' &&
+    !loading &&
+    !error &&
+    !isEmptyFolderView &&
+    !selectedItem &&
+    !isSkyZoomedIn;
 
   return (
     <ScreenContainer>
@@ -389,6 +514,9 @@ export default function CosmosScreen() {
             setDisplayZoomControls={false}
             showsHorizontalScrollIndicator={false}
             showsVerticalScrollIndicator={false}
+            onLoadStart={() => {
+              webViewReadyRef.current = false;
+            }}
             onMessage={handleWebViewMessage}
             containerStyle={styles.webView}
             style={styles.webView}
@@ -396,153 +524,213 @@ export default function CosmosScreen() {
         )}
 
         {/* Top Floating HUD */}
-        <View pointerEvents="box-none" style={styles.topHud}>
-          {cosmosStage === 'core' ? (
-            <>
-              <View style={styles.hudPill}>
-                <Text style={styles.hudTitle}>Cosmos</Text>
-              </View>
-
-              <View style={styles.hudPill}>
-                <Text style={styles.hudCount}>{levelCountLabel}</Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <View pointerEvents="box-none" style={styles.topLeftGroup}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.iconPillButton,
-                    pressed && styles.controlPressed,
-                  ]}
-                  onPress={handleStepBack}
-                  accessibilityLabel="Back one cosmic level"
-                  accessibilityRole="button">
-                  <Ionicons
-                    name="arrow-back"
-                    size={16}
-                    color={Colors.text.primary}
-                  />
-                </Pressable>
-
-                <View style={styles.breadcrumbPill}>
-                  <ScrollView
-                    {...({ ref: scrollRef } as object)}
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    onContentSizeChange={() =>
-                      scrollRef.current?.scrollToEnd({ animated: false })
-                    }
-                    contentContainerStyle={styles.breadcrumbScrollContent}>
-                    {breadcrumbs.map((crumb, index) => {
-                      const isCurrent = index === breadcrumbs.length - 1;
-                      return (
-                        <View key={crumb.id} style={styles.breadcrumbSegment}>
-                          {index > 0 ? (
-                            <Ionicons
-                              name="chevron-forward"
-                              size={12}
-                              color={Colors.text.muted}
-                              style={styles.breadcrumbChevron}
-                            />
-                          ) : null}
-                          <Pressable
-                            disabled={isCurrent}
-                            onPress={() => handleWarpToLevel(crumb.id)}
-                            hitSlop={6}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Jump to ${crumb.title}`}>
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.breadcrumbText,
-                                isCurrent
-                                  ? styles.breadcrumbTextActive
-                                  : styles.breadcrumbTextAncestor,
-                              ]}>
-                              {crumb.title}
-                            </Text>
-                          </Pressable>
-                        </View>
-                      );
-                    })}
-                  </ScrollView>
+        <View pointerEvents="box-none" style={styles.topHudStack}>
+          <View pointerEvents="box-none" style={styles.topHud}>
+            {cosmosStage === 'core' ? (
+              <>
+                <View style={styles.hudPill}>
+                  <Text style={styles.hudTitle}>Cosmos</Text>
                 </View>
-              </View>
 
-              <View pointerEvents="box-none" style={styles.topRightGroup}>
                 <View style={styles.hudPill}>
                   <Text style={styles.hudCount}>{levelCountLabel}</Text>
                 </View>
-
-                {activeParentId ? (
+              </>
+            ) : (
+              <>
+                <View pointerEvents="box-none" style={styles.topLeftGroup}>
                   <Pressable
                     style={({ pressed }) => [
                       styles.iconPillButton,
                       pressed && styles.controlPressed,
                     ]}
-                    onPress={handleOpenActiveFolderInExplorer}
-                    accessibilityLabel="Open folder in Explorer"
+                    onPress={handleStepBack}
+                    accessibilityLabel="Back one cosmic level"
                     accessibilityRole="button">
                     <Ionicons
-                      name="folder-open-outline"
+                      name="arrow-back"
                       size={16}
-                      color={Colors.tier.galaxy}
+                      color={Colors.text.primary}
                     />
                   </Pressable>
-                ) : null}
-              </View>
-            </>
-          )}
-        </View>
 
-        {/* Bottom Controls, Contextual Hints & Selected Entry Card */}
-        <View pointerEvents="box-none" style={styles.bottomHud}>
-          <View pointerEvents="box-none" style={styles.controlsWrap}>
-            <Pressable
-              style={({ pressed }) => [
-                styles.controlButton,
-                pressed && styles.controlPressed,
-              ]}
-              onPress={handleZoomIn}
-              accessibilityLabel="Zoom in"
-              accessibilityRole="button">
-              <Ionicons name="add" size={18} color={Colors.text.primary} />
-            </Pressable>
+                  <View style={styles.breadcrumbPill}>
+                    <ScrollView
+                      {...({ ref: scrollRef } as object)}
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      onContentSizeChange={() =>
+                        scrollRef.current?.scrollToEnd({ animated: false })
+                      }
+                      contentContainerStyle={styles.breadcrumbScrollContent}>
+                      {breadcrumbs.map((crumb, index) => {
+                        const isCurrent = index === breadcrumbs.length - 1;
+                        return (
+                          <View key={crumb.id} style={styles.breadcrumbSegment}>
+                            {index > 0 ? (
+                              <Ionicons
+                                name="chevron-forward"
+                                size={12}
+                                color={Colors.text.muted}
+                                style={styles.breadcrumbChevron}
+                              />
+                            ) : null}
+                            <Pressable
+                              disabled={isCurrent}
+                              onPress={() => handleWarpToLevel(crumb.id)}
+                              hitSlop={6}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Jump to ${crumb.title}`}>
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.breadcrumbText,
+                                  isCurrent
+                                    ? styles.breadcrumbTextActive
+                                    : styles.breadcrumbTextAncestor,
+                                ]}>
+                                {crumb.title}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                </View>
 
-            <Pressable
-              style={({ pressed }) => [
-                styles.controlButton,
-                pressed && styles.controlPressed,
-              ]}
-              onPress={handleZoomOut}
-              accessibilityLabel="Zoom out"
-              accessibilityRole="button">
-              <Ionicons name="remove" size={18} color={Colors.text.primary} />
-            </Pressable>
+                <View pointerEvents="box-none" style={styles.topRightGroup}>
+                  <View style={styles.hudPill}>
+                    <Text style={styles.hudCount}>{levelCountLabel}</Text>
+                  </View>
 
-            <Pressable
-              style={({ pressed }) => [
-                styles.controlButton,
-                pressed && styles.controlPressed,
-              ]}
-              onPress={handleRecenter}
-              accessibilityLabel="Recenter view"
-              accessibilityRole="button">
-              <Ionicons
-                name="locate-outline"
-                size={18}
-                color={Colors.tier.core}
-              />
-            </Pressable>
+                  {activeParentId ? (
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.iconPillButton,
+                        pressed && styles.controlPressed,
+                      ]}
+                      onPress={handleOpenActiveFolderInExplorer}
+                      accessibilityLabel="Open folder in Explorer"
+                      accessibilityRole="button">
+                      <Ionicons
+                        name="folder-open-outline"
+                        size={16}
+                        color={Colors.text.primary}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </>
+            )}
           </View>
 
-          {selectedItem ? (
-            <CosmosInspectorCard
-              item={selectedItem}
-              onOpen={handleOpenSelected}
-              onClose={handleCloseInspector}
+          {showSpotlightFilter ? (
+            <View style={styles.spotlightBar}>
+              {SPOTLIGHT_OPTIONS.map((option) => {
+                const isActive = spotlightFilter === option.key;
+                return (
+                  <Pressable
+                    key={option.key}
+                    onPress={() => handleSelectFilter(option.key)}
+                    style={[
+                      styles.spotlightSegment,
+                      isActive && styles.spotlightSegmentActive,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isActive }}
+                    accessibilityLabel={`Spotlight ${option.label}`}>
+                    <Text
+                      style={[
+                        styles.spotlightText,
+                        isActive && styles.spotlightTextActive,
+                      ]}>
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+
+        {/* Bottom-Right Telescope / Camera Controls */}
+        <View pointerEvents="box-none" style={styles.controlsWrap}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.controlButton,
+              pressed && styles.controlPressed,
+            ]}
+            onPress={handleZoomIn}
+            accessibilityLabel="Zoom in"
+            accessibilityRole="button">
+            <Ionicons name="add" size={18} color={Colors.text.primary} />
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.controlButton,
+              pressed && styles.controlPressed,
+            ]}
+            onPress={handleZoomOut}
+            accessibilityLabel="Zoom out"
+            accessibilityRole="button">
+            <Ionicons name="remove" size={18} color={Colors.text.primary} />
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.controlButton,
+              pressed && styles.controlPressed,
+            ]}
+            onPress={handleRecenter}
+            accessibilityLabel="Recenter view"
+            accessibilityRole="button">
+            <Ionicons
+              name="locate-outline"
+              size={18}
+              color={Colors.text.primary}
             />
+          </Pressable>
+        </View>
+
+        {/* Bottom-Left Safe Slot: Star Inspect Strip, Empty State, or Subtle Hint */}
+        <View pointerEvents="box-none" style={styles.bottomLeftSlot}>
+          {selectedItem ? (
+            cosmosStage === 'cluster' ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.starInspectBar,
+                  pressed && styles.controlPressed,
+                ]}
+                onPress={() => handleOpenSelected(selectedItem)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${selectedItem.node.title}`}>
+                <View style={styles.starInspectLeft}>
+                  <Text style={styles.starInspectTitle} numberOfLines={1}>
+                    {selectedItem.node.title}
+                  </Text>
+                  <Text style={styles.starInspectMeta} numberOfLines={1}>
+                    {formatStarInspectSubtitle(selectedItem.node)}
+                  </Text>
+                </View>
+
+                <View style={styles.starInspectRight}>
+                  <Text style={styles.starInspectOpenText}>Open</Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={14}
+                    color={Colors.text.secondary}
+                  />
+                </View>
+              </Pressable>
+            ) : (
+              <CosmosInspectorCard
+                item={selectedItem}
+                onOpen={handleOpenSelected}
+                onClose={handleCloseInspector}
+              />
+            )
           ) : isEmptyFolderView ? (
             <View style={styles.emptyFolderPill}>
               <Text style={styles.emptyFolderText}>No items here yet</Text>
@@ -557,16 +745,22 @@ export default function CosmosScreen() {
                 <Ionicons
                   name="folder-open-outline"
                   size={14}
-                  color={Colors.tier.galaxy}
+                  color={Colors.text.primary}
                 />
                 <Text style={styles.emptyFolderButtonText}>
                   Open in Explorer
                 </Text>
               </Pressable>
             </View>
+          ) : showObservatoryHint ? (
+            <View pointerEvents="none" style={styles.coreHintPill}>
+              <Text style={styles.coreHintText} numberOfLines={1}>
+                Drag 360° to explore · Pinch to reveal stars
+              </Text>
+            </View>
           ) : cosmosStage === 'core' && !loading && !error && rootNode ? (
             <View pointerEvents="none" style={styles.coreHintPill}>
-              <Text style={styles.coreHintText}>
+              <Text style={styles.coreHintText} numberOfLines={1}>
                 Pinch in or tap Me to enter
               </Text>
             </View>
@@ -592,11 +786,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.bg.void,
   },
-  topHud: {
+  topHudStack: {
     position: 'absolute',
     top: Spacing.sm,
     left: Spacing.md,
     right: Spacing.md,
+    gap: Spacing.xs + 2,
+  },
+  topHud: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -616,9 +813,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   hudPill: {
-    backgroundColor: Colors.bg.overlay,
+    backgroundColor: OBSIDIAN_HUD_BG,
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     borderRadius: Radius.full,
     paddingHorizontal: Spacing.md - 2,
     paddingVertical: Spacing.xs + 2,
@@ -627,17 +824,17 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: Radius.full,
-    backgroundColor: Colors.bg.overlay,
+    backgroundColor: OBSIDIAN_HUD_BG,
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     alignItems: 'center',
     justifyContent: 'center',
   },
   breadcrumbPill: {
     flexShrink: 1,
-    backgroundColor: Colors.bg.overlay,
+    backgroundColor: OBSIDIAN_HUD_BG,
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     borderRadius: Radius.full,
     paddingHorizontal: Spacing.sm + 2,
     paddingVertical: Spacing.xs + 1,
@@ -674,53 +871,121 @@ const styles = StyleSheet.create({
     fontSize: FontSize.xs,
     color: Colors.text.secondary,
   },
-  bottomHud: {
-    position: 'absolute',
-    left: Spacing.md,
-    right: Spacing.md,
-    bottom: Spacing.md,
-    gap: Spacing.sm,
+  spotlightBar: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: OBSIDIAN_HUD_BG,
+    borderWidth: 1,
+    borderColor: OBSIDIAN_HUD_BORDER,
+    borderRadius: Radius.full,
+    padding: 2,
+    gap: 2,
+  },
+  spotlightSegment: {
+    paddingHorizontal: 11,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+  },
+  spotlightSegmentActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+  },
+  spotlightText: {
+    fontSize: 11.5,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
+    letterSpacing: 0.2,
+  },
+  spotlightTextActive: {
+    color: '#F3F4F6',
+    fontWeight: '600',
   },
   controlsWrap: {
-    alignSelf: 'flex-end',
+    position: 'absolute',
+    right: Spacing.md,
+    bottom: Spacing.md,
     gap: Spacing.xs + 2,
   },
   controlButton: {
     width: 38,
     height: 38,
     borderRadius: Radius.full,
-    backgroundColor: Colors.bg.surface,
+    backgroundColor: OBSIDIAN_HUD_BG,
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     alignItems: 'center',
     justifyContent: 'center',
   },
   controlPressed: {
-    borderColor: Colors.border.active,
-    backgroundColor: Colors.bg.elevated,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(20, 24, 38, 0.90)',
+  },
+  bottomLeftSlot: {
+    position: 'absolute',
+    left: Spacing.md,
+    right: Spacing.md + 38 + Spacing.sm + 4,
+    bottom: Spacing.md,
+  },
+  starInspectBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm + 2,
+    backgroundColor: OBSIDIAN_HUD_BG,
+    borderWidth: 1,
+    borderColor: OBSIDIAN_HUD_BORDER,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md - 2,
+    paddingVertical: 10,
+  },
+  starInspectLeft: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  starInspectTitle: {
+    fontSize: FontSize.sm + 1,
+    fontWeight: '600',
+    color: Colors.text.primary,
+  },
+  starInspectMeta: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    color: Colors.text.secondary,
+  },
+  starInspectRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    flexShrink: 0,
+  },
+  starInspectOpenText: {
+    fontSize: FontSize.xs + 1,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.primary,
   },
   coreHintPill: {
     alignSelf: 'center',
-    backgroundColor: Colors.bg.overlay,
+    backgroundColor: OBSIDIAN_HUD_BG,
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     borderRadius: Radius.full,
-    paddingHorizontal: Spacing.md,
+    paddingHorizontal: Spacing.sm + 4,
     paddingVertical: Spacing.xs + 2,
   },
   coreHintText: {
     fontSize: FontSize.xs,
     color: Colors.text.secondary,
-    fontFamily: FontFamily.mono,
+    letterSpacing: 0.15,
   },
   emptyFolderPill: {
-    alignSelf: 'center',
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm + 2,
-    backgroundColor: Colors.bg.overlay,
+    backgroundColor: OBSIDIAN_HUD_BG,
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     borderRadius: Radius.full,
     paddingLeft: Spacing.md,
     paddingRight: Spacing.xs + 2,
@@ -734,16 +999,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.xs,
-    backgroundColor: Colors.bg.elevated,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: Colors.border.subtle,
+    borderColor: OBSIDIAN_HUD_BORDER,
     borderRadius: Radius.full,
     paddingHorizontal: Spacing.sm + 2,
     paddingVertical: Spacing.xs,
   },
   emptyFolderButtonText: {
     fontSize: FontSize.xs,
-    fontWeight: FontWeight.bold,
-    color: Colors.tier.galaxy,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.primary,
   },
 });
