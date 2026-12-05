@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 import { useAllNodes } from '@/hooks';
@@ -65,9 +65,10 @@ export default function CosmosScreen() {
   const [cosmosStage, setCosmosStage] = useState<CosmosStage>('core');
   const [activeParentId, setActiveParentId] = useState<string | null>(null);
 
+  const isFocused = useIsFocused();
   const webViewRef = useRef<CosmosWebViewHandle | null>(null);
   const webViewReadyRef = useRef<boolean>(false);
-  const isFocusedRef = useRef<boolean>(true);
+  const isFocusedRef = useRef<boolean>(isFocused);
   const scrollRef = useRef<BreadcrumbScrollHandle | null>(null);
 
   const htmlSource = useMemo(() => ({ html: buildCosmosHtml() }), []);
@@ -169,6 +170,13 @@ export default function CosmosScreen() {
       // WebView may not be mounted yet
     }
   }, []);
+
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+    if (webViewReadyRef.current) {
+      postCommand({ type: 'SET_ACTIVE', active: isFocused });
+    }
+  }, [isFocused, postCommand]);
 
   // Push fresh SQLite nodes whenever WebView becomes ready or nodes update
   useEffect(() => {
@@ -346,7 +354,7 @@ export default function CosmosScreen() {
     if (!activeParentId) return;
     hapticLight();
     router.navigate({
-      pathname: '/(tabs)',
+      pathname: '/(tabs)/explorer',
       params: { nodeId: activeParentId },
     } as any);
   }, [activeParentId]);

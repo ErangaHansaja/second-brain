@@ -161,7 +161,7 @@ export default function SettingsScreen() {
         actionLabel: 'Open Explorer',
         onAction: () => {
           router.navigate({
-            pathname: '/(tabs)',
+            pathname: '/(tabs)/explorer',
             params: { nodeId: restoredRoot.id },
           } as any);
         },

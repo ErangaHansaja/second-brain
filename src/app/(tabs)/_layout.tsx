@@ -30,11 +30,11 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Explorer',
+          title: 'Cosmos',
           headerShown: false,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
-              name={focused ? 'planet' : 'planet-outline'}
+              name={focused ? 'aperture' : 'aperture-outline'}
               size={size ?? 22}
               color={color as string}
             />
@@ -42,13 +42,13 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="cosmos"
+        name="explorer"
         options={{
-          title: 'Cosmos',
+          title: 'Explorer',
           headerShown: false,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
-              name={focused ? 'aperture' : 'aperture-outline'}
+              name={focused ? 'planet' : 'planet-outline'}
               size={size ?? 22}
               color={color as string}
             />
