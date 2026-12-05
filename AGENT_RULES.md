@@ -75,10 +75,9 @@ These rules apply to Step 2 and EVERY future development step in this repository
 ---
 
 ## 8. Semantic Versioning Policy
-- **Feature PRs keep current version:** Regular feature and fix PRs targeting `dev` must NOT bump `version` in `app.json` or `package.json`.
-- **Pre-release bump PR:** Right before merging `dev` → `main` for a release, cut a clean `chore/bump-vX.Y.Z` branch and open a PR to `dev` updating `"version"` in both `app.json` and `package.json` (`SettingsScreen` reads `Constants.expoConfig?.version` dynamically).
+- **Bump inside every feature/fix PR:** Update `"version"` in both `app.json` and `package.json` directly inside each feature or fix PR targeting `dev` (no separate pre-release bump PR required; `SettingsScreen` reads `Constants.expoConfig?.version` dynamically).
 - **SemVer increments:**
   - `MAJOR` (`X.0.0`): Breaking SQLite schema changes or major architectural/UI redesigns.
   - `MINOR` (`1.X.0`): Backward-compatible new features, screens, or significant enhancements.
-  - `PATCH` (`1.1.X`): Bug fixes, performance tweaks, or small UX refinements.
+  - `PATCH` (`1.1.X`): Bug fixes, performance tweaks, polish, or small UX refinements.
 
