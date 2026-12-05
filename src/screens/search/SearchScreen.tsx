@@ -44,7 +44,7 @@ export default function SearchScreen() {
     results,
     loading,
     error,
-  } = useSearch(250, {
+  } = useSearch(150, {
     nodeType: nodeTypeFilter,
     status: statusFilter,
   });
