@@ -19,6 +19,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "backgroundColor": "#04050A",
       "package": "com.eranga.secondbrain"
     },
     "web": {
@@ -37,6 +38,13 @@
       ],
       "expo-sqlite",
       "expo-sharing",
+      [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false,
+          "style": "light"
+        }
+      ],
       [
         "expo-build-properties",
         {
