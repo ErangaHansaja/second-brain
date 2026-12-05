@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import {
   Colors,
@@ -399,7 +400,9 @@ export default function SettingsScreen() {
 
         {/* Subtle App Footer */}
         <View style={styles.footerWrap}>
-          <Text style={styles.footerText}>Second Brain · v1.0.0</Text>
+          <Text style={styles.footerText}>
+            Second Brain · v{Constants.expoConfig?.version ?? '1.1.0'}
+          </Text>
         </View>
       </ScrollView>
 
