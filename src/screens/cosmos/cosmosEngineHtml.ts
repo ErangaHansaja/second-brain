@@ -13,13 +13,19 @@ export interface CosmosEngineNode {
   rating: number | null;
   status: string | null;
   descendantCount: number;
+  metadata?: Record<string, unknown>;
 }
 
 export type CosmosStage = 'core' | 'galaxies' | 'system' | 'cluster';
+export type CosmosSpotlightFilter = 'all' | 'active' | 'top';
 
 /**
- * Generates a 100% offline, zero-dependency WebGL 1.0 GPU shader engine
- * supporting 1-level-at-a-time hierarchical dive-in exploration.
+ * Generates a 100% offline, zero-dependency WebGL 1.0 GPU shader engine:
+ * - Stage 0 (core): rotating Fibonacci "Me" sphere
+ * - Stage 1 (galaxies): spiral particle galaxies
+ * - Stage 2 (system): 3D sub-folder star clusters
+ * - Stage 3+ (cluster / Observatory): 360° quaternion planetarium sky,
+ *   franchise constellations, telescope pinch-zoom, and zoom-gated labels
  */
 export function buildCosmosHtml(): string {
   const voidHex = Colors.bg.void;
@@ -82,6 +88,33 @@ export function buildCosmosHtml(): string {
       font-size: 12px;
       font-weight: 700;
       color: #E6B36A;
+    }
+    .cosmos-label.sky-star {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 14px;
+      letter-spacing: 0.2px;
+      color: rgba(232, 236, 244, 0.92);
+      text-shadow: 0 1px 3px #04050A, 0 0 8px #04050A;
+    }
+    .cosmos-label.sky-star-selected {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 14px;
+      letter-spacing: 0.2px;
+      color: #FDE68A;
+      text-shadow: 0 1px 3px #04050A, 0 0 8px #04050A;
+    }
+    .cosmos-label.sky-folder {
+      font-family: Menlo, ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 14px;
+      letter-spacing: 0.3px;
+      color: rgba(196, 210, 240, 0.82);
+      text-shadow: 0 1px 3px #04050A, 0 0 8px #04050A;
     }
   </style>
 </head>
@@ -155,7 +188,7 @@ export function buildCosmosHtml(): string {
           var prevBase = baseFitDist;
           baseFitDist = computeStageDefaultDist();
           updateZoomBounds();
-          if (transition.mode === 'idle' && !selectedEntryId && Math.abs(cam.goalDist - prevBase) < 4) {
+          if (activeStage !== 'cluster' && transition.mode === 'idle' && !selectedEntryId && Math.abs(cam.goalDist - prevBase) < 4) {
             cam.dist = baseFitDist;
             cam.goalDist = baseFitDist;
           }
@@ -170,15 +203,25 @@ export function buildCosmosHtml(): string {
       var ptRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) || [1, 64];
       var maxPointSize = Math.max(32, ptRange[1] || 64);
 
-      // ── Palette Constants (Minimalist Monochrome + Sand-Obsidian) ──
+      // ── Palette Constants ─────────────────────────────────────────
       var PALETTE = {
         coreWhite: [0.918, 0.902, 0.875],   // #EAE6DF
-        lunarSand: [0.788, 0.761, 0.722],   // #C9C2B8 (unset entry sandstone/lunar)
+        lunarSand: [0.788, 0.761, 0.722],   // #C9C2B8
         sandAmber: [0.902, 0.702, 0.416],   // #E6B36A
         mutedSky:  [0.408, 0.710, 0.910],   // #68B5E8
         softMint:  [0.322, 0.780, 0.690],   // #52C7B0
         mutedRose: [0.851, 0.408, 0.478],   // #D9687A
         softViolet:[0.584, 0.612, 0.922]    // #959CEB
+      };
+
+      // Restrained natural starlight colors for Observatory Sky
+      var SKY_COLORS = {
+        inProgress: [0.490, 0.827, 0.988],  // #7DD3FC (O/B-type cyan-white)
+        completedTop: [0.992, 0.902, 0.541],// #FDE68A (warm stellar gold-white)
+        completed: [0.886, 0.910, 0.941],   // #E2E8F0 (A-type pearl white)
+        planned: [0.769, 0.710, 0.992],     // #C4B5FD (soft distant lilac-white)
+        dropped: [0.545, 0.369, 0.400],     // #8B5E66 (dim cool ember)
+        nebulaFolder: [0.647, 0.706, 0.988] // #A5B4FC (compact nebula cluster marker)
       };
 
       var GALAXY_ACCENTS = [
@@ -191,12 +234,12 @@ export function buildCosmosHtml(): string {
       ];
 
       var CLUSTER_STAR_TINTS = [
-        [0.992, 0.953, 0.878], // warm ivory starlight
-        [0.678, 0.835, 0.965], // pale sapphire star
-        [0.953, 0.788, 0.541], // golden giant
-        [0.745, 0.933, 0.886], // soft emerald star
-        [0.831, 0.835, 0.969], // pale lavender star
-        [0.941, 0.694, 0.737]  // warm rose star
+        [0.992, 0.953, 0.878],
+        [0.678, 0.835, 0.965],
+        [0.953, 0.788, 0.541],
+        [0.745, 0.933, 0.886],
+        [0.831, 0.835, 0.969],
+        [0.941, 0.694, 0.737]
       ];
 
       function clamp(v, min, max) {
@@ -243,13 +286,6 @@ export function buildCosmosHtml(): string {
 
       function resolveRefinedRgb(node, idx) {
         if (node.depth === 0) return PALETTE.coreWhite;
-        if (node.nodeType === 'entry') {
-          if (node.status === 'planned') return PALETTE.mutedSky;
-          if (node.status === 'in_progress') return PALETTE.sandAmber;
-          if (node.status === 'completed') return PALETTE.softMint;
-          if (node.status === 'dropped') return PALETTE.mutedRose;
-          return PALETTE.lunarSand;
-        }
         if (node.depth === 1) {
           return GALAXY_ACCENTS[idx % GALAXY_ACCENTS.length];
         }
@@ -257,9 +293,75 @@ export function buildCosmosHtml(): string {
           return CLUSTER_STAR_TINTS[idx % CLUSTER_STAR_TINTS.length];
         }
         if (node.nodeType === 'folder') {
-          return PALETTE.sandAmber;
+          return SKY_COLORS.nebulaFolder;
         }
         return hexToRgb(node.color) || PALETTE.lunarSand;
+      }
+
+      function resolveObservatoryStarStyle(node) {
+        if (node.nodeType === 'folder') {
+          return {
+            rgb: SKY_COLORS.nebulaFolder,
+            size: 25,
+            spike: 0.0,
+            baseAlpha: 0.88,
+            twinkle: 0.0
+          };
+        }
+
+        var rating = typeof node.rating === 'number' && isFinite(node.rating)
+          ? clamp(node.rating, 1, 10)
+          : null;
+        var status = node.status || null;
+
+        var size = 7.6;
+        var spike = 0.0;
+        var baseAlpha = 0.80;
+
+        if (rating !== null && rating >= 10) {
+          size = 27.0;
+          spike = 1.0;
+          baseAlpha = 1.0;
+        } else if (rating !== null && rating >= 9) {
+          size = 21.0;
+          spike = 0.68;
+          baseAlpha = 0.96;
+        } else if (rating !== null && rating >= 7) {
+          size = 11.2 + (rating - 7) * 1.4;
+          spike = 0.0;
+          baseAlpha = 0.90;
+        } else if (rating !== null) {
+          size = 7.4 + (rating - 1) * 0.25;
+          spike = 0.0;
+          baseAlpha = 0.80;
+        }
+
+        var rgb = SKY_COLORS.completed;
+        var twinkle = 0.0;
+
+        if (status === 'in_progress') {
+          rgb = SKY_COLORS.inProgress;
+          twinkle = 0.10;
+        } else if (status === 'completed') {
+          rgb = rating !== null && rating >= 9
+            ? SKY_COLORS.completedTop
+            : SKY_COLORS.completed;
+        } else if (status === 'planned') {
+          rgb = SKY_COLORS.planned;
+        } else if (status === 'dropped') {
+          rgb = SKY_COLORS.dropped;
+          baseAlpha = 0.55;
+        } else if (rating !== null && rating >= 9) {
+          rgb = SKY_COLORS.completedTop;
+        }
+
+        return {
+          rgb: rgb,
+          size: size,
+          spike: spike,
+          baseAlpha: baseAlpha,
+          twinkle: twinkle
+        };
       }
 
       // ── GLSL Shader Compilation Helpers ──────────────────────────
@@ -274,13 +376,14 @@ export function buildCosmosHtml(): string {
         '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
         '  float r = length(p);\\n' +
         '  if (r > 1.0) discard;\\n' +
-        '  float core = exp(-r * r * 22.0);\\n' +
-        '  float halo = exp(-r * 4.2) * 0.55;\\n' +
-        '  float spikeH = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 3.4);\\n' +
-        '  float spikeV = exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 3.4);\\n' +
-        '  float spikes = (spikeH + spikeV) * 0.45 * vSpike * (1.0 - r);\\n' +
+        '  float coreExp = 18.0 + vSpike * 16.0;\\n' +
+        '  float core = exp(-r * r * coreExp);\\n' +
+        '  float halo = exp(-r * 4.6) * (0.44 + 0.14 * vSpike);\\n' +
+        '  float spikeH = exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 3.2);\\n' +
+        '  float spikeV = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 3.2);\\n' +
+        '  float spikes = (spikeH + spikeV) * 0.48 * vSpike * (1.0 - r);\\n' +
         '  float intensity = core + halo + spikes;\\n' +
-        '  vec3 col = mix(vColor, vec3(1.0, 0.98, 0.94), clamp(core * 1.1, 0.0, 1.0));\\n' +
+        '  vec3 col = mix(vColor, vec3(1.0, 0.985, 0.95), clamp(core * 1.15, 0.0, 1.0));\\n' +
         '  float alpha = clamp(intensity * vAlpha, 0.0, 1.0);\\n' +
         '  if (alpha < 0.01) discard;\\n' +
         '  gl_FragColor = vec4(col, alpha);\\n' +
@@ -301,28 +404,42 @@ export function buildCosmosHtml(): string {
         return prog;
       }
 
-      // ── Program 1: Deep 3D Starfield (Exact Star Fragment Shader, vSpike = 0.0) ─
+      // ── Program 1: Deep 3D Starfield + Faint Milky Way Band ───────
       var starProg = createProgram(
         'attribute vec3 aPos;\\n' +
+        'attribute vec3 aColor;\\n' +
         'attribute float aSize;\\n' +
         'attribute float aAlpha;\\n' +
+        'attribute float aDust;\\n' +
         'uniform mat4 uRotProj;\\n' +
         'uniform float uDpr;\\n' +
         'uniform float uMaxPt;\\n' +
         'varying vec3 vColor;\\n' +
         'varying float vAlpha;\\n' +
-        'varying float vSpike;\\n' +
+        'varying float vDust;\\n' +
         'void main() {\\n' +
-        '  vColor = vec3(0.918, 0.902, 0.875);\\n' +
+        '  vColor = aColor;\\n' +
         '  vAlpha = aAlpha;\\n' +
-        '  vSpike = 0.0;\\n' +
+        '  vDust = aDust;\\n' +
         '  gl_Position = uRotProj * vec4(aPos, 1.0);\\n' +
         '  gl_PointSize = min(uMaxPt, aSize * uDpr);\\n' +
         '}',
-        STAR_FS
+        'precision mediump float;\\n' +
+        'varying vec3 vColor;\\n' +
+        'varying float vAlpha;\\n' +
+        'varying float vDust;\\n' +
+        'void main() {\\n' +
+        '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
+        '  float r = length(p);\\n' +
+        '  if (r > 1.0) discard;\\n' +
+        '  float intensity = vDust > 0.5 ? exp(-r * r * 3.4) : (exp(-r * r * 20.0) + exp(-r * 4.5) * 0.42);\\n' +
+        '  float alpha = clamp(intensity * vAlpha, 0.0, 1.0);\\n' +
+        '  if (alpha < 0.005) discard;\\n' +
+        '  gl_FragColor = vec4(vColor, alpha);\\n' +
+        '}'
       );
 
-      // ── Program 1b: Radiant Cluster Stars & Central Star (Exact Star Fragment Shader, vSpike = 1.0) ─
+      // ── Program 1b: Stage 2 Sub-folder Cluster Stars ──────────────
       var fgStarProg = createProgram(
         'attribute vec3 aPos;\\n' +
         'attribute vec3 aColor;\\n' +
@@ -348,6 +465,35 @@ export function buildCosmosHtml(): string {
         '  float w = max(gl_Position.w, 1.0);\\n' +
         '  float cssDiam = (aSize * uProjScaleY / w) * (uViewportH * 0.5);\\n' +
         '  gl_PointSize = clamp(cssDiam * uDpr, 14.0 * uDpr, uMaxPt);\\n' +
+        '}',
+        STAR_FS
+      );
+
+      // ── Program 1c: Stage 3+ Observatory Sky Stars ────────────────
+      var skyStarProg = createProgram(
+        'attribute vec3 aPos;\\n' +
+        'attribute vec3 aColor;\\n' +
+        'attribute float aSize;\\n' +
+        'attribute float aAlpha;\\n' +
+        'attribute float aSpike;\\n' +
+        'attribute float aPhase;\\n' +
+        'attribute float aTwinkle;\\n' +
+        'uniform mat4 uMvp;\\n' +
+        'uniform float uDpr;\\n' +
+        'uniform float uMaxPt;\\n' +
+        'uniform float uSceneAlpha;\\n' +
+        'uniform float uTime;\\n' +
+        'uniform float uZoomBoost;\\n' +
+        'varying vec3 vColor;\\n' +
+        'varying float vAlpha;\\n' +
+        'varying float vSpike;\\n' +
+        'void main() {\\n' +
+        '  float pulse = 1.0 + aTwinkle * sin(uTime * 1.45 + aPhase * 6.2831);\\n' +
+        '  vColor = aColor;\\n' +
+        '  vAlpha = aAlpha * pulse * uSceneAlpha;\\n' +
+        '  vSpike = aSpike;\\n' +
+        '  gl_Position = uMvp * vec4(aPos, 1.0);\\n' +
+        '  gl_PointSize = clamp(aSize * uZoomBoost * uDpr, 4.0 * uDpr, uMaxPt);\\n' +
         '}',
         STAR_FS
       );
@@ -437,7 +583,7 @@ export function buildCosmosHtml(): string {
         '}'
       );
 
-      // ── Program 4: Orbital Tracks (Stage 3+ only) ────────────────
+      // ── Program 4: Constellation Lines, Folder Crosshairs & Reticle ─
       var lineProg = createProgram(
         'attribute vec3 aPos;\\n' +
         'attribute vec3 aColor;\\n' +
@@ -459,121 +605,13 @@ export function buildCosmosHtml(): string {
         '}'
       );
 
-      // ── Program 5: Procedural 3D Textured Planets (Exact FBM Planet Shader) ─
-      var planetProg = createProgram(
-        'attribute vec3 aPos;\\n' +
-        'attribute vec3 aColor;\\n' +
-        'attribute float aRadius;\\n' +
-        'attribute float aAlpha;\\n' +
-        'attribute float aSeed;\\n' +
-        'attribute float aSelected;\\n' +
-        'uniform mat4 uMvp;\\n' +
-        'uniform mat4 uView;\\n' +
-        'uniform float uProjScaleY;\\n' +
-        'uniform float uViewportH;\\n' +
-        'uniform float uDpr;\\n' +
-        'uniform float uMaxPt;\\n' +
-        'uniform float uSceneAlpha;\\n' +
-        'varying vec3 vColor;\\n' +
-        'varying vec3 vLightDir;\\n' +
-        'varying float vAlpha;\\n' +
-        'varying float vSeed;\\n' +
-        'varying float vSelected;\\n' +
-        'void main() {\\n' +
-        '  vec3 starViewPos = (uView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\\n' +
-        '  vec3 planetViewPos = (uView * vec4(aPos, 1.0)).xyz;\\n' +
-        '  vec3 toStar = starViewPos - planetViewPos;\\n' +
-        '  vLightDir = length(toStar) > 0.0001 ? normalize(toStar) : vec3(0.0, 0.0, 1.0);\\n' +
-        '  vColor = aColor;\\n' +
-        '  vAlpha = aAlpha * uSceneAlpha;\\n' +
-        '  vSeed = aSeed;\\n' +
-        '  vSelected = aSelected;\\n' +
-        '  gl_Position = uMvp * vec4(aPos, 1.0);\\n' +
-        '  float w = max(gl_Position.w, 1.0);\\n' +
-        '  float cssDiam = (2.0 * (aRadius / 0.78) * uProjScaleY / w) * (uViewportH * 0.5);\\n' +
-        '  gl_PointSize = clamp(cssDiam * uDpr, 11.0 * uDpr, uMaxPt);\\n' +
-        '}',
-        'precision mediump float;\\n' +
-        'varying vec3 vColor;\\n' +
-        'varying vec3 vLightDir;\\n' +
-        'varying float vAlpha;\\n' +
-        'varying float vSeed;\\n' +
-        'varying float vSelected;\\n' +
-        'uniform float uTime;\\n' +
-        'float hash31(vec3 p) {\\n' +
-        '  p = fract(p * 0.1031);\\n' +
-        '  p += dot(p, p.yzx + 33.33);\\n' +
-        '  return fract((p.x + p.y) * p.z);\\n' +
-        '}\\n' +
-        'float noise3(vec3 p) {\\n' +
-        '  vec3 i = floor(p);\\n' +
-        '  vec3 f = fract(p);\\n' +
-        '  f = f * f * (3.0 - 2.0 * f);\\n' +
-        '  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));\\n' +
-        '  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));\\n' +
-        '  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));\\n' +
-        '  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));\\n' +
-        '  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));\\n' +
-        '  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));\\n' +
-        '  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));\\n' +
-        '  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));\\n' +
-        '  float nx00 = mix(n000, n100, f.x);\\n' +
-        '  float nx10 = mix(n010, n110, f.x);\\n' +
-        '  float nx01 = mix(n001, n101, f.x);\\n' +
-        '  float nx11 = mix(n011, n111, f.x);\\n' +
-        '  float nxy0 = mix(nx00, nx10, f.y);\\n' +
-        '  float nxy1 = mix(nx01, nx11, f.y);\\n' +
-        '  return mix(nxy0, nxy1, f.z);\\n' +
-        '}\\n' +
-        'float fbm(vec3 p) {\\n' +
-        '  float v = 0.0;\\n' +
-        '  float a = 0.5;\\n' +
-        '  for (int i = 0; i < 3; i++) {\\n' +
-        '    v += a * noise3(p);\\n' +
-        '    p = p * 2.05 + vec3(1.7, 9.2, 4.3);\\n' +
-        '    a *= 0.5;\\n' +
-        '  }\\n' +
-        '  return v;\\n' +
-        '}\\n' +
-        'void main() {\\n' +
-        '  vec2 p = gl_PointCoord * 2.0 - 1.0;\\n' +
-        '  float r = length(p);\\n' +
-        '  if (r > 1.0) discard;\\n' +
-        '  float diskR = 0.78;\\n' +
-        '  if (r > diskR) {\\n' +
-        '    float atmo = exp(-(r - diskR) * 14.0) * (0.28 + 0.35 * vSelected);\\n' +
-        '    gl_FragColor = vec4(mix(vColor, vec3(1.0, 0.96, 0.88), 0.35), atmo * vAlpha);\\n' +
-        '    return;\\n' +
-        '  }\\n' +
-        '  vec2 sp = p / diskR;\\n' +
-        '  float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));\\n' +
-        '  vec3 n = vec3(sp.x, -sp.y, z);\\n' +
-        '  float spin = uTime * 0.25 + vSeed * 6.2831;\\n' +
-        '  float cs = cos(spin);\\n' +
-        '  float sn = sin(spin);\\n' +
-        '  vec3 rotN = vec3(n.x * cs - n.z * sn, n.y, n.x * sn + n.z * cs);\\n' +
-        '  float n1 = fbm(rotN * 2.6 + vec3(vSeed * 11.0));\\n' +
-        '  float bands = sin(rotN.y * 9.0 + n1 * 3.2) * 0.5 + 0.5;\\n' +
-        '  float tex = mix(n1, bands, 0.45);\\n' +
-        '  vec3 darkTone = vColor * 0.38;\\n' +
-        '  vec3 brightTone = mix(vColor, vec3(0.98, 0.96, 0.92), 0.38);\\n' +
-        '  vec3 albedo = mix(darkTone, brightTone, smoothstep(0.22, 0.82, tex));\\n' +
-        '  vec3 L = normalize(vLightDir);\\n' +
-        '  float diff = smoothstep(-0.18, 0.85, dot(n, L));\\n' +
-        '  float lit = 0.14 + 0.86 * diff;\\n' +
-        '  float fresnel = pow(1.0 - z, 3.2);\\n' +
-        '  vec3 rimCol = mix(vColor, vec3(1.0, 0.97, 0.9), 0.45);\\n' +
-        '  vec3 finalCol = albedo * lit + rimCol * fresnel * (0.38 + 0.35 * diff + 0.3 * vSelected);\\n' +
-        '  float edge = 1.0 - smoothstep(diskR - 0.04, diskR, r);\\n' +
-        '  gl_FragColor = vec4(finalCol, mix(0.35, 1.0, edge) * vAlpha);\\n' +
-        '}'
-      );
-
       // ── Cache Shader Attribute & Uniform Locations ───────────────
       var starLoc = {
         aPos: gl.getAttribLocation(starProg, 'aPos'),
+        aColor: gl.getAttribLocation(starProg, 'aColor'),
         aSize: gl.getAttribLocation(starProg, 'aSize'),
         aAlpha: gl.getAttribLocation(starProg, 'aAlpha'),
+        aDust: gl.getAttribLocation(starProg, 'aDust'),
         uRotProj: gl.getUniformLocation(starProg, 'uRotProj'),
         uDpr: gl.getUniformLocation(starProg, 'uDpr'),
         uMaxPt: gl.getUniformLocation(starProg, 'uMaxPt')
@@ -592,6 +630,22 @@ export function buildCosmosHtml(): string {
         uMaxPt: gl.getUniformLocation(fgStarProg, 'uMaxPt'),
         uSceneAlpha: gl.getUniformLocation(fgStarProg, 'uSceneAlpha'),
         uTime: gl.getUniformLocation(fgStarProg, 'uTime')
+      };
+
+      var skyStarLoc = {
+        aPos: gl.getAttribLocation(skyStarProg, 'aPos'),
+        aColor: gl.getAttribLocation(skyStarProg, 'aColor'),
+        aSize: gl.getAttribLocation(skyStarProg, 'aSize'),
+        aAlpha: gl.getAttribLocation(skyStarProg, 'aAlpha'),
+        aSpike: gl.getAttribLocation(skyStarProg, 'aSpike'),
+        aPhase: gl.getAttribLocation(skyStarProg, 'aPhase'),
+        aTwinkle: gl.getAttribLocation(skyStarProg, 'aTwinkle'),
+        uMvp: gl.getUniformLocation(skyStarProg, 'uMvp'),
+        uDpr: gl.getUniformLocation(skyStarProg, 'uDpr'),
+        uMaxPt: gl.getUniformLocation(skyStarProg, 'uMaxPt'),
+        uSceneAlpha: gl.getUniformLocation(skyStarProg, 'uSceneAlpha'),
+        uTime: gl.getUniformLocation(skyStarProg, 'uTime'),
+        uZoomBoost: gl.getUniformLocation(skyStarProg, 'uZoomBoost')
       };
 
       var globeLoc = {
@@ -629,22 +683,147 @@ export function buildCosmosHtml(): string {
         uSceneAlpha: gl.getUniformLocation(lineProg, 'uSceneAlpha')
       };
 
-      var planetLoc = {
-        aPos: gl.getAttribLocation(planetProg, 'aPos'),
-        aColor: gl.getAttribLocation(planetProg, 'aColor'),
-        aRadius: gl.getAttribLocation(planetProg, 'aRadius'),
-        aAlpha: gl.getAttribLocation(planetProg, 'aAlpha'),
-        aSeed: gl.getAttribLocation(planetProg, 'aSeed'),
-        aSelected: gl.getAttribLocation(planetProg, 'aSelected'),
-        uMvp: gl.getUniformLocation(planetProg, 'uMvp'),
-        uView: gl.getUniformLocation(planetProg, 'uView'),
-        uProjScaleY: gl.getUniformLocation(planetProg, 'uProjScaleY'),
-        uViewportH: gl.getUniformLocation(planetProg, 'uViewportH'),
-        uDpr: gl.getUniformLocation(planetProg, 'uDpr'),
-        uMaxPt: gl.getUniformLocation(planetProg, 'uMaxPt'),
-        uSceneAlpha: gl.getUniformLocation(planetProg, 'uSceneAlpha'),
-        uTime: gl.getUniformLocation(planetProg, 'uTime')
-      };
+      // ── Quaternion & Vector Math (Observatory 360° Dome) ─────────
+      function vecNormalize(x, y, z) {
+        var len = Math.sqrt(x * x + y * y + z * z) || 1;
+        return [x / len, y / len, z / len];
+      }
+
+      function vecCross(ax, ay, az, bx, by, bz) {
+        return [
+          ay * bz - az * by,
+          az * bx - ax * bz,
+          ax * by - ay * bx
+        ];
+      }
+
+      function quatNormalize(q) {
+        var len = Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) || 1;
+        return [q[0] / len, q[1] / len, q[2] / len, q[3] / len];
+      }
+
+      function quatMul(a, b) {
+        return [
+          a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+          a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+          a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+          a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+        ];
+      }
+
+      function quatFromAxisAngle(ax, ay, az, angle) {
+        var n = vecNormalize(ax, ay, az);
+        var half = angle * 0.5;
+        var s = Math.sin(half);
+        return [n[0] * s, n[1] * s, n[2] * s, Math.cos(half)];
+      }
+
+      function quatRotateVec(q, vx, vy, vz) {
+        var qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+        var tx = 2 * (qy * vz - qz * vy);
+        var ty = 2 * (qz * vx - qx * vz);
+        var tz = 2 * (qx * vy - qy * vx);
+        return [
+          vx + qw * tx + (qy * tz - qz * ty),
+          vy + qw * ty + (qz * tx - qx * tz),
+          vz + qw * tz + (qx * ty - qy * tx)
+        ];
+      }
+
+      function quatSlerp(a, b, t) {
+        var bx = b[0], by = b[1], bz = b[2], bw = b[3];
+        var dot = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+        if (dot < 0) {
+          dot = -dot;
+          bx = -bx; by = -by; bz = -bz; bw = -bw;
+        }
+        if (dot > 0.9995) {
+          return quatNormalize([
+            lerp(a[0], bx, t),
+            lerp(a[1], by, t),
+            lerp(a[2], bz, t),
+            lerp(a[3], bw, t)
+          ]);
+        }
+        var theta0 = Math.acos(clamp(dot, -1, 1));
+        var theta = theta0 * t;
+        var sinTheta = Math.sin(theta);
+        var sinTheta0 = Math.sin(theta0) || 1;
+        var s0 = Math.cos(theta) - dot * sinTheta / sinTheta0;
+        var s1 = sinTheta / sinTheta0;
+        return quatNormalize([
+          a[0] * s0 + bx * s1,
+          a[1] * s0 + by * s1,
+          a[2] * s0 + bz * s1,
+          a[3] * s0 + bw * s1
+        ]);
+      }
+
+      function quatLookAtDir(dx, dy, dz) {
+        var fwd = vecNormalize(dx, dy, dz);
+        var back = [-fwd[0], -fwd[1], -fwd[2]];
+        var upRef = Math.abs(fwd[1]) > 0.94 ? [0, 0, -1] : [0, 1, 0];
+        var rRaw = vecCross(upRef[0], upRef[1], upRef[2], back[0], back[1], back[2]);
+        var right = vecNormalize(rRaw[0], rRaw[1], rRaw[2]);
+        var up = vecCross(back[0], back[1], back[2], right[0], right[1], right[2]);
+
+        var m00 = right[0], m01 = up[0], m02 = back[0];
+        var m10 = right[1], m11 = up[1], m12 = back[1];
+        var m20 = right[2], m21 = up[2], m22 = back[2];
+
+        var trace = m00 + m11 + m22;
+        var qx, qy, qz, qw, s;
+        if (trace > 0) {
+          s = Math.sqrt(trace + 1.0) * 2;
+          qw = 0.25 * s;
+          qx = (m21 - m12) / s;
+          qy = (m02 - m20) / s;
+          qz = (m10 - m01) / s;
+        } else if (m00 > m11 && m00 > m22) {
+          s = Math.sqrt(1.0 + m00 - m11 - m22) * 2;
+          qw = (m21 - m12) / s;
+          qx = 0.25 * s;
+          qy = (m01 + m10) / s;
+          qz = (m02 + m20) / s;
+        } else if (m11 > m22) {
+          s = Math.sqrt(1.0 + m11 - m00 - m22) * 2;
+          qw = (m02 - m20) / s;
+          qx = (m01 + m10) / s;
+          qy = 0.25 * s;
+          qz = (m12 + m21) / s;
+        } else {
+          s = Math.sqrt(1.0 + m22 - m00 - m11) * 2;
+          qw = (m10 - m01) / s;
+          qx = (m02 + m20) / s;
+          qy = (m12 + m21) / s;
+          qz = 0.25 * s;
+        }
+        return quatNormalize([qx, qy, qz, qw]);
+      }
+
+      function quatAlignForward(curQ, tx, ty, tz) {
+        var fwd = quatRotateVec(curQ, 0, 0, -1);
+        var tgt = vecNormalize(tx, ty, tz);
+        var dot = clamp(fwd[0] * tgt[0] + fwd[1] * tgt[1] + fwd[2] * tgt[2], -1, 1);
+        if (dot > 0.99999) return curQ;
+        if (dot < -0.99999) {
+          var camUp = quatRotateVec(curQ, 0, 1, 0);
+          var flip = quatFromAxisAngle(camUp[0], camUp[1], camUp[2], Math.PI);
+          return quatNormalize(quatMul(flip, curQ));
+        }
+        var ax = vecCross(fwd[0], fwd[1], fwd[2], tgt[0], tgt[1], tgt[2]);
+        var angle = Math.acos(dot);
+        var qAlign = quatFromAxisAngle(ax[0], ax[1], ax[2], angle);
+        return quatNormalize(quatMul(qAlign, curQ));
+      }
+
+      function buildTangentBasis(nx, ny, nz) {
+        var ref = Math.abs(ny) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        var tRaw = vecCross(ref[0], ref[1], ref[2], nx, ny, nz);
+        var T = vecNormalize(tRaw[0], tRaw[1], tRaw[2]);
+        var B = vecCross(nx, ny, nz, T[0], T[1], T[2]);
+        return { T: T, B: B };
+      }
 
       // ── Column-major 4x4 Matrix Math ─────────────────────────────
       var matView = new Float32Array(16);
@@ -652,7 +831,6 @@ export function buildCosmosHtml(): string {
       var matMvp = new Float32Array(16);
       var matRotOnlyView = new Float32Array(16);
       var matRotProj = new Float32Array(16);
-      var matViewRot3 = new Float32Array(9);
 
       function multiplyMat4(out, a, b) {
         for (var c = 0; c < 4; c++) {
@@ -665,6 +843,18 @@ export function buildCosmosHtml(): string {
           out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
           out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
         }
+      }
+
+      function setPerspectiveProj(fovRad, aspect, near, far) {
+        var f = 1.0 / Math.tan(fovRad * 0.5);
+        var nf = 1.0 / (near - far);
+        matProj.fill(0);
+        matProj[0] = f / Math.max(0.2, aspect);
+        matProj[5] = f;
+        matProj[10] = (far + near) * nf;
+        matProj[11] = -1;
+        matProj[14] = 2 * far * near * nf;
+        return f;
       }
 
       function buildCameraMatrices(eyeX, eyeY, eyeZ, tx, ty, tz, fovRad, aspect, near, far) {
@@ -689,30 +879,42 @@ export function buildCosmosHtml(): string {
         matView[2] = zx; matView[6] = zy; matView[10] = zz; matView[14] = -(zx * eyeX + zy * eyeY + zz * eyeZ);
         matView[3] = 0;  matView[7] = 0;  matView[11] = 0;  matView[15] = 1;
 
-        matViewRot3[0] = xx; matViewRot3[3] = xy; matViewRot3[6] = xz;
-        matViewRot3[1] = yx; matViewRot3[4] = yy; matViewRot3[7] = yz;
-        matViewRot3[2] = zx; matViewRot3[5] = zy; matViewRot3[8] = zz;
-
         for (var r = 0; r < 16; r++) matRotOnlyView[r] = matView[r];
         matRotOnlyView[12] = 0;
         matRotOnlyView[13] = 0;
         matRotOnlyView[14] = 0;
 
-        var f = 1.0 / Math.tan(fovRad * 0.5);
-        var nf = 1.0 / (near - far);
-        matProj.fill(0);
-        matProj[0] = f / Math.max(0.2, aspect);
-        matProj[5] = f;
-        matProj[10] = (far + near) * nf;
-        matProj[11] = -1;
-        matProj[14] = 2 * far * near * nf;
+        var f = setPerspectiveProj(fovRad, aspect, near, far);
+        multiplyMat4(matMvp, matProj, matView);
+        multiplyMat4(matRotProj, matProj, matRotOnlyView);
+        return f;
+      }
 
+      function buildSkyCameraMatrices() {
+        var x = skyQuat[0], y = skyQuat[1], z = skyQuat[2], w = skyQuat[3];
+        var xx = x * x, yy = y * y, zz = z * z;
+        var xy = x * y, xz = x * z, yz = y * z;
+        var wx = w * x, wy = w * y, wz = w * z;
+
+        matView[0] = 1 - 2 * (yy + zz); matView[4] = 2 * (xy + wz);     matView[8]  = 2 * (xz - wy);     matView[12] = 0;
+        matView[1] = 2 * (xy - wz);     matView[5] = 1 - 2 * (xx + zz); matView[9]  = 2 * (yz + wx);     matView[13] = 0;
+        matView[2] = 2 * (xz + wy);     matView[6] = 2 * (yz - wx);     matView[10] = 1 - 2 * (xx + yy); matView[14] = 0;
+        matView[3] = 0;                 matView[7] = 0;                 matView[11] = 0;                 matView[15] = 1;
+
+        for (var r = 0; r < 16; r++) matRotOnlyView[r] = matView[r];
+
+        var fovRad = (skyFov * Math.PI) / 180;
+        var aspect = width / Math.max(1, height);
+        var f = setPerspectiveProj(fovRad, aspect, 10, 4000);
         multiplyMat4(matMvp, matProj, matView);
         multiplyMat4(matRotProj, matProj, matRotOnlyView);
         return f;
       }
 
       function syncCameraMatrices() {
+        if (activeStage === 'cluster') {
+          return buildSkyCameraMatrices();
+        }
         var cp = Math.cos(cam.pitch);
         var sp = Math.sin(cam.pitch);
         var cy = Math.cos(cam.yaw);
@@ -752,21 +954,67 @@ export function buildCosmosHtml(): string {
         return seed / 4294967296;
       }
 
-      // ── Static Starfield (380 stars) ─────────────────────────────
-      var STAR_COUNT = 380;
-      var starData = new Float32Array(STAR_COUNT * 5);
-      for (var s = 0; s < STAR_COUNT; s++) {
+      // ── Ambient Deep Sky (320 stars + 220 Milky Way dust band) ───
+      var BG_STAR_COUNT = 320;
+      var MILKY_WAY_COUNT = 220;
+      var TOTAL_BG_COUNT = BG_STAR_COUNT + MILKY_WAY_COUNT;
+      // Stride: aPos(3) + aColor(3) + aSize(1) + aAlpha(1) + aDust(1) = 9 floats
+      var starData = new Float32Array(TOTAL_BG_COUNT * 9);
+      var sOff = 0;
+
+      for (var s = 0; s < BG_STAR_COUNT; s++) {
         var u = rand() * 2 - 1;
         var th = rand() * Math.PI * 2;
-        var sr = 900 + rand() * 600;
+        var sr = 1000 + rand() * 480;
         var sphi = Math.sqrt(Math.max(0, 1 - u * u));
-        var sBase = s * 5;
-        starData[sBase]     = sr * sphi * Math.cos(th);
-        starData[sBase + 1] = sr * u;
-        starData[sBase + 2] = sr * sphi * Math.sin(th);
-        starData[sBase + 3] = 2.4 + rand() * 3.2;
-        starData[sBase + 4] = 0.25 + rand() * 0.55;
+        var temp = rand();
+        var sCol = temp < 0.35
+          ? [0.835, 0.886, 0.992]
+          : temp < 0.72
+            ? [0.925, 0.933, 0.960]
+            : [0.992, 0.941, 0.855];
+        starData[sOff++] = sr * sphi * Math.cos(th);
+        starData[sOff++] = sr * u;
+        starData[sOff++] = sr * sphi * Math.sin(th);
+        starData[sOff++] = sCol[0];
+        starData[sOff++] = sCol[1];
+        starData[sOff++] = sCol[2];
+        starData[sOff++] = 1.9 + rand() * 2.2;
+        starData[sOff++] = 0.08 + rand() * 0.20;
+        starData[sOff++] = 0.0;
       }
+
+      var mwTiltX = 0.56;
+      var mwTiltZ = -0.38;
+      var cMwX = Math.cos(mwTiltX), sMwX = Math.sin(mwTiltX);
+      var cMwZ = Math.cos(mwTiltZ), sMwZ = Math.sin(mwTiltZ);
+
+      for (var mw = 0; mw < MILKY_WAY_COUNT; mw++) {
+        var mwAng = rand() * Math.PI * 2;
+        var mwLat = (rand() + rand() + rand() - 1.5) * 0.24;
+        var mwR = 1220 + rand() * 260;
+        var cl = Math.cos(mwLat);
+        var x0 = mwR * cl * Math.cos(mwAng);
+        var y0 = mwR * Math.sin(mwLat);
+        var z0 = mwR * cl * Math.sin(mwAng);
+
+        var y1 = y0 * cMwX - z0 * sMwX;
+        var z1 = y0 * sMwX + z0 * cMwX;
+        var x2 = x0 * cMwZ - y1 * sMwZ;
+        var y2 = x0 * sMwZ + y1 * cMwZ;
+
+        var dWarm = rand();
+        starData[sOff++] = x2;
+        starData[sOff++] = y2;
+        starData[sOff++] = z1;
+        starData[sOff++] = lerp(0.76, 0.90, dWarm);
+        starData[sOff++] = lerp(0.82, 0.89, dWarm);
+        starData[sOff++] = lerp(0.95, 0.85, dWarm);
+        starData[sOff++] = 5.5 + rand() * 7.5;
+        starData[sOff++] = 0.03 + rand() * 0.05;
+        starData[sOff++] = 1.0;
+      }
+
       var starBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
       gl.bufferData(gl.ARRAY_BUFFER, starData, gl.STATIC_DRAW);
@@ -776,7 +1024,6 @@ export function buildCosmosHtml(): string {
       var SWIRL_DOTS = 140;
       var GLOBE_TOTAL = GLOBE_DOTS + SWIRL_DOTS;
       var GLOBE_RADIUS = 46;
-      // Stride: aPos(3) + aColor(3) + aSize(1) + aIsSwirl(1) = 8 floats
       var globeData = new Float32Array(GLOBE_TOTAL * 8);
       var goldenAngle = Math.PI * (3 - Math.sqrt(5));
       var gOff = 0;
@@ -819,14 +1066,15 @@ export function buildCosmosHtml(): string {
       var galaxyBuf = gl.createBuffer();
       var galaxyPointCount = 0;
       var lineBuf = gl.createBuffer();
-      var planetBuf = gl.createBuffer();
       var fgStarBuf = gl.createBuffer();
-      var lineArray = new Float32Array(0);
-      var planetArray = new Float32Array(0);
-      var fgStarArray = new Float32Array(0);
+      var skyStarBuf = gl.createBuffer();
+      var lineArray = new Float32Array(2048);
+      var fgStarArray = new Float32Array(256);
+      var skyStarArray = new Float32Array(2048);
 
       // ── Pooled HTML Labels ───────────────────────────────────────
       var MAX_LABELS = 36;
+      var MAX_SKY_LABELS = 6;
       var labelPool = [];
       for (var lp = 0; lp < MAX_LABELS; lp++) {
         var div = document.createElement('div');
@@ -852,10 +1100,25 @@ export function buildCosmosHtml(): string {
       var activeStage = 'core'; // 'core' | 'galaxies' | 'system' | 'cluster'
       var activeParentId = null;
 
-      var activeAnchor = null; // Center sun (Stage 3+ only) or Core globe (Stage 0)
-      var levelBodies = [];    // Interactive bodies on the active level
-      var levelRings = [];     // Concentric tracks (Stage 3+ only)
+      var activeAnchor = null;
+      var levelBodies = [];
+      var skyConstellations = []; // [{ a: body, b: body }]
       var selectedEntryId = null;
+      var skyFilter = 'all'; // 'all' | 'active' | 'top'
+
+      var SKY_RADIUS = 500;
+      var SKY_FOV_WIDE = 72;
+      var SKY_FOV_MIN = 18;
+      var skyQuat = [0, 0, 0, 1];
+      var skyGoalQuat = [0, 0, 0, 1];
+      var skyHasGoal = false;
+      var skyFov = SKY_FOV_WIDE;
+      var skyGoalFov = SKY_FOV_WIDE;
+      var skyVelX = 0;
+      var skyVelY = 0;
+      var skyOverPull = 1.0;
+      var skyPinchStartedWide = false;
+      var skyLastZoomedIn = false;
 
       var driftTime = 0;
       var totalTime = 0;
@@ -904,29 +1167,101 @@ export function buildCosmosHtml(): string {
         MAX_DIST = Math.max(1200, baseFitDist * 2.15);
       }
 
-      function tiltedCirclePoint(radius, angle, tiltX, tiltZ) {
-        var x0 = Math.cos(angle) * radius;
-        var z0 = Math.sin(angle) * radius;
-        var y1 = -z0 * Math.sin(tiltX);
-        var z1 = z0 * Math.cos(tiltX);
-        var x2 = x0 * Math.cos(tiltZ) - y1 * Math.sin(tiltZ);
-        var y2 = x0 * Math.sin(tiltZ) + y1 * Math.cos(tiltZ);
-        return [x2, y2, z1];
-      }
-
       function resolveStageForParent(parentId) {
         if (!parentId) return 'core';
         var p = nodesById[parentId];
         if (!p || p.depth === 0) return 'galaxies';
-        if (p.depth === 1) return 'system';
+        if (p.depth === 1) {
+          var ch = childrenByParent[parentId] || [];
+          var hasSubfolders = false;
+          for (var i = 0; i < ch.length; i++) {
+            if (ch[i].nodeType === 'folder') {
+              hasSubfolders = true;
+              break;
+            }
+          }
+          if (ch.length > 0 && !hasSubfolders) {
+            return 'cluster';
+          }
+          return 'system';
+        }
         return 'cluster';
       }
 
-      function computeEntryRadius(node) {
-        if (typeof node.rating === 'number' && isFinite(node.rating)) {
-          return 8.4 + ((clamp(node.rating, 1, 10) - 1) / 9) * 4.4;
+      function deriveFranchiseStem(rawTitle) {
+        if (!rawTitle || typeof rawTitle !== 'string') return '';
+        var s = rawTitle.toLowerCase().trim();
+        if (!s) return '';
+
+        // Strip suffix after ':' only when prefix is >= 4 chars (keeps "Re:Zero" intact)
+        var searchFrom = 0;
+        while (true) {
+          var colonIdx = s.indexOf(':', searchFrom);
+          if (colonIdx === -1) break;
+          var prefix = s.slice(0, colonIdx).trim();
+          if (prefix.length >= 4) {
+            s = prefix;
+            break;
+          }
+          searchFrom = colonIdx + 1;
         }
-        return 10.2;
+
+        var prev = '';
+        while (s !== prev) {
+          prev = s;
+          s = s.replace(/\\s*[\\(\\[]\\s*(?:tv|ova|ona|movie|specials?|season\\s*\\d+|part\\s*\\d+|\\d{4})\\s*[\\)\\]]\\s*$/i, '');
+          s = s.replace(/[\\s:\\-–—]+$/g, '');
+          s = s.replace(/\\b\\d+(?:st|nd|rd|th)\\s+season$/i, '');
+          s = s.replace(/\\bseason\\s+\\d+$/i, '');
+          s = s.replace(/\\bpart\\s+(?:\\d+|i|ii|iii|iv|v)$/i, '');
+          s = s.replace(/\\bmovie\\s*\\d*$/i, '');
+          s = s.replace(/\\b(?:ovas?|onas?|specials?)$/i, '');
+          s = s.replace(/\\s+(?:ii|iii|iv|v)$/i, '');
+
+          var numMatch = s.match(/^(.*\\S)\\s+\\d+$/);
+          if (numMatch) {
+            var strippedCandidate = numMatch[1]
+              .replace(/[!"#$%&'()*+,\\-./:;<=>?@[\\\\\\]^_\`{|}~]/g, ' ')
+              .replace(/\\s+/g, ' ')
+              .trim();
+            if (strippedCandidate.length >= 4) {
+              s = numMatch[1];
+            }
+          }
+          s = s.replace(/[\\s:\\-–—.,!/?]+$/g, '');
+        }
+
+        s = s
+          .replace(/[!"#$%&'()*+,\\-./:;<=>?@[\\\\\\]^_\`{|}~]/g, ' ')
+          .replace(/\\s+/g, ' ')
+          .trim();
+        return s;
+      }
+
+      function compareNaturalTitles(a, b) {
+        var ta = (a && a.title) || '';
+        var tb = (b && b.title) || '';
+        try {
+          return ta.localeCompare(tb, undefined, { numeric: true, sensitivity: 'base' });
+        } catch (e) {
+          return ta < tb ? -1 : ta > tb ? 1 : 0;
+        }
+      }
+
+      function doesNodeMatchFilter(node, filter) {
+        if (filter === 'all') return true;
+        if (!node || node.nodeType !== 'entry') return false;
+        if (filter === 'active') return node.status === 'in_progress';
+        if (filter === 'top') {
+          return typeof node.rating === 'number' && isFinite(node.rating) && node.rating >= 9;
+        }
+        return true;
+      }
+
+      function getTargetFilterAlpha(body) {
+        if (skyFilter === 'all') return 1.0;
+        if (body.data.nodeType === 'folder') return 0.32;
+        return doesNodeMatchFilter(body.data, skyFilter) ? 1.0 : 0.14;
       }
 
       function buildStage1GalaxyParticles() {
@@ -935,7 +1270,6 @@ export function buildCosmosHtml(): string {
         galaxyPointCount = gCount * STARS_PER_GALAXY;
         if (galaxyPointCount === 0) return;
 
-        // Stride: aCenter(3) + aLocal(3) + aTilt(2) + aColor(3) + aSize(1) + aAlpha(1) = 13 floats
         var gArr = new Float32Array(galaxyPointCount * 13);
         var offset = 0;
 
@@ -944,7 +1278,6 @@ export function buildCosmosHtml(): string {
           var rgb = galBody.rgb;
           var coreTint = PALETTE.coreWhite;
 
-          // Deterministic local PRNG per galaxy so particle patterns never flicker across rebuilds
           var gSeed = (i + 1) * 2654435761;
           function gRand() {
             gSeed = (gSeed * 1664525 + 1013904223) >>> 0;
@@ -1056,25 +1389,234 @@ export function buildCosmosHtml(): string {
         if (activeStage === 'system') {
           return 460 * portraitFactor;
         }
-        var cCount = levelBodies.length;
-        var maxRing = cCount > 0 ? 56 + (cCount - 1) * 32 : 80;
-        var span = maxRing + 34;
-        var raw = Math.max(250, span / 0.255);
-        return raw * portraitFactor;
+        return 300;
       }
 
-      function applyActiveLevel(targetParentId, notifyRN) {
+      function buildObservatorySky(children, preserveCamera) {
+        skyConstellations = [];
+        var childFolders = [];
+        var childEntries = [];
+
+        for (var i = 0; i < children.length; i++) {
+          if (children[i].nodeType === 'folder') {
+            childFolders.push(children[i]);
+          } else {
+            childEntries.push(children[i]);
+          }
+        }
+
+        // Group entries by franchise stem (>= 2 members and stem length >= 4)
+        var stemBuckets = {};
+        var ungroupedEntries = [];
+
+        for (var ei = 0; ei < childEntries.length; ei++) {
+          var ent = childEntries[ei];
+          var stem = deriveFranchiseStem(ent.title);
+          if (stem.length >= 4) {
+            if (!stemBuckets[stem]) stemBuckets[stem] = [];
+            stemBuckets[stem].push(ent);
+          } else {
+            ungroupedEntries.push(ent);
+          }
+        }
+
+        var anchors = [];
+        var stemKeys = Object.keys(stemBuckets);
+        for (var sk = 0; sk < stemKeys.length; sk++) {
+          var key = stemKeys[sk];
+          var bucket = stemBuckets[key];
+          if (bucket.length >= 2) {
+            bucket.sort(compareNaturalTitles);
+            anchors.push({
+              kind: 'group',
+              anchorKey: 'grp:' + key,
+              stem: key,
+              members: bucket
+            });
+          } else {
+            ungroupedEntries.push(bucket[0]);
+          }
+        }
+
+        for (var ui = 0; ui < ungroupedEntries.length; ui++) {
+          var uEnt = ungroupedEntries[ui];
+          anchors.push({
+            kind: 'single',
+            anchorKey: 'ent:' + uEnt.id,
+            node: uEnt
+          });
+        }
+
+        for (var fi = 0; fi < childFolders.length; fi++) {
+          var cFld = childFolders[fi];
+          anchors.push({
+            kind: 'folder',
+            anchorKey: 'fld:' + cFld.id,
+            node: cFld
+          });
+        }
+
+        // Deterministic sort spreads groups & singles evenly across the 360° sphere
+        anchors.sort(function (a, b) {
+          var ha = hashIdToSeed(a.anchorKey);
+          var hb = hashIdToSeed(b.anchorKey);
+          if (ha !== hb) return ha - hb;
+          return a.anchorKey < b.anchorKey ? -1 : a.anchorKey > b.anchorKey ? 1 : 0;
+        });
+
+        var totalAnchors = anchors.length;
+        for (var ai = 0; ai < totalAnchors; ai++) {
+          var anchor = anchors[ai];
+          var ay = totalAnchors === 1 ? 0 : 1 - ((ai + 0.5) / totalAnchors) * 2;
+          var ar = Math.sqrt(Math.max(0, 1 - ay * ay));
+          var aphi = goldenAngle * ai;
+          var ax = Math.cos(aphi) * ar;
+          var az = Math.sin(aphi) * ar;
+
+          if (anchor.kind === 'group') {
+            var members = anchor.members;
+            var mLen = members.length;
+            var basis = buildTangentBasis(ax, ay, az);
+            var rotAngle = hashIdToSeed(anchor.stem) * Math.PI * 2;
+            var cosR = Math.cos(rotAngle);
+            var sinR = Math.sin(rotAngle);
+            var curveSign = hashIdToSeed(anchor.stem + '_c') > 0.5 ? 1 : -1;
+
+            // Keep consecutive star spacing inside 3.5°–9° angular arc
+            var stepDeg = mLen === 2 ? 5.8 : clamp(6.6 - mLen * 0.22, 3.8, 7.2);
+            var stepRad = (stepDeg * Math.PI) / 180;
+            var prevBody = null;
+
+            for (var mi = 0; mi < mLen; mi++) {
+              var mNode = members[mi];
+              var uParam = mi - (mLen - 1) * 0.5;
+              var angAlong = uParam * stepRad;
+              var angPerp = mLen === 2
+                ? 0
+                : curveSign * Math.sin(mi * 1.45) * stepRad * 0.48;
+
+              var tCoeff = angAlong * cosR - angPerp * sinR;
+              var bCoeff = angAlong * sinR + angPerp * cosR;
+              var dir = vecNormalize(
+                ax + basis.T[0] * tCoeff + basis.B[0] * bCoeff,
+                ay + basis.T[1] * tCoeff + basis.B[1] * bCoeff,
+                az + basis.T[2] * tCoeff + basis.B[2] * bCoeff
+              );
+
+              var mStyle = resolveObservatoryStarStyle(mNode);
+              var mBody = {
+                data: mNode,
+                wx: dir[0] * SKY_RADIUS,
+                wy: dir[1] * SKY_RADIUS,
+                wz: dir[2] * SKY_RADIUS,
+                nx: dir[0],
+                ny: dir[1],
+                nz: dir[2],
+                rgb: mStyle.rgb,
+                starSize: mStyle.size,
+                spike: mStyle.spike,
+                baseAlpha: mStyle.baseAlpha,
+                twinkle: mStyle.twinkle,
+                filterAlpha: 1.0,
+                seedVal: hashIdToSeed(mNode.id),
+                isFolder: false
+              };
+              levelBodies.push(mBody);
+              if (prevBody) {
+                skyConstellations.push({ a: prevBody, b: mBody });
+              }
+              prevBody = mBody;
+            }
+          } else {
+            var sNode = anchor.node;
+            var sStyle = resolveObservatoryStarStyle(sNode);
+            levelBodies.push({
+              data: sNode,
+              wx: ax * SKY_RADIUS,
+              wy: ay * SKY_RADIUS,
+              wz: az * SKY_RADIUS,
+              nx: ax,
+              ny: ay,
+              nz: az,
+              rgb: sStyle.rgb,
+              starSize: sStyle.size,
+              spike: sStyle.spike,
+              baseAlpha: sStyle.baseAlpha,
+              twinkle: sStyle.twinkle,
+              filterAlpha: 1.0,
+              seedVal: hashIdToSeed(sNode.id),
+              isFolder: sNode.nodeType === 'folder'
+            });
+          }
+        }
+
+        // Orient initial sky view toward the highest-rated star / first constellation
+        if (!preserveCamera) {
+          skyFov = SKY_FOV_WIDE;
+          skyGoalFov = SKY_FOV_WIDE;
+          skyVelX = 0;
+          skyVelY = 0;
+          skyHasGoal = false;
+          skyOverPull = 1.0;
+
+          if (levelBodies.length > 0) {
+            var hero = levelBodies[0];
+            var bestScore = -1;
+            for (var hi = 0; hi < levelBodies.length; hi++) {
+              var hb = levelBodies[hi];
+              var rScore = hb.isFolder
+                ? 4
+                : (typeof hb.data.rating === 'number' ? hb.data.rating : 0) +
+                  (hb.data.status === 'in_progress' ? 1.5 : 0);
+              if (rScore > bestScore) {
+                bestScore = rScore;
+                hero = hb;
+              }
+            }
+            skyQuat = quatLookAtDir(hero.nx, hero.ny, hero.nz);
+            skyGoalQuat = skyQuat.slice();
+          } else {
+            skyQuat = [0, 0, 0, 1];
+            skyGoalQuat = [0, 0, 0, 1];
+          }
+        }
+      }
+
+      function emitZoomStateIfNeeded(force) {
+        var zoomedIn = activeStage === 'cluster' && (SKY_FOV_WIDE / Math.max(1, skyFov)) >= 1.55;
+        if (force || zoomedIn !== skyLastZoomedIn) {
+          skyLastZoomedIn = zoomedIn;
+          postToRN({ type: 'ZOOM_STATE', zoomedIn: zoomedIn });
+        }
+      }
+
+      function applyActiveLevel(targetParentId, notifyRN, isDataRefresh) {
+        var nextStage = resolveStageForParent(targetParentId);
+        var sameObservatoryLevel = Boolean(
+          isDataRefresh &&
+          targetParentId !== null &&
+          targetParentId === activeParentId &&
+          nextStage === 'cluster' &&
+          activeStage === 'cluster'
+        );
+
         activeParentId = targetParentId;
-        activeStage = resolveStageForParent(targetParentId);
-        selectedEntryId = null;
+        activeStage = nextStage;
+        if (!sameObservatoryLevel) {
+          selectedEntryId = null;
+          skyFilter = 'all';
+        } else if (selectedEntryId && !nodesById[selectedEntryId]) {
+          selectedEntryId = null;
+        }
         activeAnchor = null;
         levelBodies = [];
-        levelRings = [];
+        skyConstellations = [];
         galaxyPointCount = 0;
 
         if (!rootNode) {
           baseFitDist = 225 * getPortraitFactor();
           updateZoomBounds();
+          emitZoomStateIfNeeded(true);
           if (notifyRN) {
             postToRN({ type: 'LEVEL_CHANGED', stage: 'core', activeParentId: null });
           }
@@ -1082,7 +1624,6 @@ export function buildCosmosHtml(): string {
         }
 
         if (activeStage === 'core') {
-          // Stage 0 ("Me" Core): ONLY the rotating Fibonacci dotted sphere, NO rings
           activeAnchor = {
             data: rootNode,
             wx: 0,
@@ -1093,7 +1634,6 @@ export function buildCosmosHtml(): string {
             focusAlpha: 1
           };
         } else if (activeStage === 'galaxies') {
-          // Stage 1 (Top-Level Galaxies): bright 200-particle spiral galaxies in portrait box
           var galaxies = childrenByParent[rootNode.id] || [];
           var gCount = galaxies.length;
           var gPts = computeSpacedPortraitPositions(galaxies, 78, 125, 60, 62);
@@ -1113,11 +1653,6 @@ export function buildCosmosHtml(): string {
               focusAlpha: 1,
               isStar: false,
               starSize: 0,
-              orbitR: 0,
-              baseAngle: 0,
-              driftSpeed: 0,
-              tiltX: 0,
-              tiltZ: 0,
               localTiltX: 0.44 + Math.sin(gIdx * 1.7) * 0.34,
               localTiltZ: Math.cos(gIdx * 2.1) * 0.38,
               seedVal: hashIdToSeed(gal.id)
@@ -1126,7 +1661,6 @@ export function buildCosmosHtml(): string {
 
           buildStage1GalaxyParticles();
         } else if (activeStage === 'system') {
-          // Stage 2 (Inside a Galaxy): 3D Star Cluster ONLY (NO orbit rings, NO center sun)
           var clusterItems = childrenByParent[activeParentId] || [];
           var sCount = clusterItems.length;
           var sPts = computeSpacedPortraitPositions(clusterItems, 75, 115, 65, 55);
@@ -1148,81 +1682,18 @@ export function buildCosmosHtml(): string {
               focusAlpha: 1,
               isStar: true,
               starSize: 28 + massBoost * 1.65,
-              orbitR: 0,
-              baseAngle: 0,
-              driftSpeed: 0,
-              tiltX: 0,
-              tiltZ: 0,
               seedVal: sSeed
             });
           }
         } else {
-          // Stage 3+ ('cluster' — Inside a Solar System): radiant central star + orbiting procedural planets
-          var parentNode = nodesById[activeParentId];
-          if (parentNode) {
-            activeAnchor = {
-              data: parentNode,
-              wx: 0,
-              wy: 0,
-              wz: 0,
-              radius: 20,
-              starSize: 48,
-              rgb: [0.988, 0.906, 0.725],
-              focusAlpha: 1,
-              seedVal: hashIdToSeed(parentNode.id)
-            };
-          }
-
           var children = childrenByParent[activeParentId] || [];
-          var cCount = children.length;
-
-          for (var cIdx = 0; cIdx < cCount; cIdx++) {
-            var child = children[cIdx];
-            var cRingR = 56 + cIdx * 32;
-            var cTiltX = Math.sin(cIdx * 1.6 + 0.5) * 0.16;
-            var cTiltZ = Math.cos(cIdx * 2.0 + 0.3) * 0.14;
-            var cStartAngle = -Math.PI * 0.5 + (cIdx * Math.PI * 2) / Math.max(1, cCount);
-            var isFolder = child.nodeType === 'folder';
-            var cRgb = resolveRefinedRgb(child, cIdx);
-            var subMass = Math.min(child.descendantCount || 0, 12);
-            var cRadius = isFolder ? 11 : computeEntryRadius(child);
-
-            levelRings.push({
-              cx: 0, cy: 0, cz: 0,
-              r: cRingR,
-              tiltX: cTiltX,
-              tiltZ: cTiltZ,
-              rgb: cRgb,
-              baseAlpha: 0.14,
-              segs: 96,
-              ownerId: child.id
-            });
-
-            levelBodies.push({
-              data: child,
-              wx: 0,
-              wy: 0,
-              wz: 0,
-              radius: cRadius,
-              hitRadius: 36,
-              rgb: cRgb,
-              focusAlpha: 1,
-              isStar: isFolder,
-              starSize: isFolder ? (24 + subMass * 1.15) : 0,
-              orbitR: cRingR,
-              baseAngle: cStartAngle,
-              driftSpeed: 0.036 / (1 + cIdx * 0.14),
-              tiltX: cTiltX,
-              tiltZ: cTiltZ,
-              seedVal: hashIdToSeed(child.id)
-            });
-          }
+          buildObservatorySky(children, sameObservatoryLevel);
         }
 
         baseFitDist = computeStageDefaultDist();
         updateZoomBounds();
-        updateActiveBodyPositions();
         syncCameraMatrices();
+        emitZoomStateIfNeeded(true);
 
         if (notifyRN) {
           postToRN({
@@ -1230,23 +1701,6 @@ export function buildCosmosHtml(): string {
             stage: activeStage,
             activeParentId: activeParentId
           });
-        }
-      }
-
-      function updateActiveBodyPositions() {
-        if (activeStage === 'core' || activeStage === 'galaxies' || activeStage === 'system') return;
-
-        for (var i = 0; i < levelBodies.length; i++) {
-          var b = levelBodies[i];
-          var p = tiltedCirclePoint(
-            b.orbitR,
-            b.baseAngle + driftTime * b.driftSpeed,
-            b.tiltX,
-            b.tiltZ
-          );
-          b.wx = p[0];
-          b.wy = p[1];
-          b.wz = p[2];
         }
       }
 
@@ -1266,12 +1720,18 @@ export function buildCosmosHtml(): string {
         transition.direction = 'in';
         transition.targetParentId = targetParentId;
 
-        cam.goalTx = focusX;
-        cam.goalTy = focusY;
-        cam.goalTz = focusZ;
-        cam.goalDist = Math.max(36, cam.dist * 0.28);
-        cam.velYaw = 0;
-        cam.velPitch = 0;
+        if (activeStage !== 'cluster') {
+          cam.goalTx = focusX;
+          cam.goalTy = focusY;
+          cam.goalTz = focusZ;
+          cam.goalDist = Math.max(36, cam.dist * 0.28);
+          cam.velYaw = 0;
+          cam.velPitch = 0;
+        } else {
+          skyGoalFov = Math.max(SKY_FOV_MIN, skyFov * 0.65);
+          skyVelX = 0;
+          skyVelY = 0;
+        }
       }
 
       function startWarpOutTransition(targetParentId) {
@@ -1284,12 +1744,26 @@ export function buildCosmosHtml(): string {
         transition.direction = 'out';
         transition.targetParentId = targetParentId;
 
-        cam.goalTx = 0;
-        cam.goalTy = 0;
-        cam.goalTz = 0;
-        cam.goalDist = clamp(cam.dist * 1.65, MIN_DIST, MAX_DIST);
-        cam.velYaw = 0;
-        cam.velPitch = 0;
+        if (activeStage !== 'cluster') {
+          cam.goalTx = 0;
+          cam.goalTy = 0;
+          cam.goalTz = 0;
+          cam.goalDist = clamp(cam.dist * 1.65, MIN_DIST, MAX_DIST);
+          cam.velYaw = 0;
+          cam.velPitch = 0;
+        } else {
+          skyGoalFov = 84;
+          skyVelX = 0;
+          skyVelY = 0;
+        }
+      }
+
+      function getParentUpId() {
+        var curParent = activeParentId ? nodesById[activeParentId] : null;
+        if (activeStage === 'galaxies') return null;
+        return curParent && curParent.parentId
+          ? curParent.parentId
+          : (rootNode ? rootNode.id : null);
       }
 
       function findFolderNearestScreenCenter(allowFallback) {
@@ -1324,25 +1798,19 @@ export function buildCosmosHtml(): string {
       function checkZoomThresholds() {
         if (transition.mode !== 'idle') return;
         if (performance.now() < zoomCooldownUntil) return;
+        if (activeStage === 'cluster') return;
 
         var diveThreshold = baseFitDist * 0.56;
         var exitThreshold = baseFitDist * 1.48;
 
-        // Auto-Exit on pinch-out or '-' button when deeper than Stage 0
         if (activeStage !== 'core' && cam.dist > exitThreshold) {
-          var curParent = activeParentId ? nodesById[activeParentId] : null;
-          var upParentId =
-            activeStage === 'galaxies'
-              ? null
-              : (curParent && curParent.parentId ? curParent.parentId : (rootNode ? rootNode.id : null));
           if (selectedEntryId) {
             clearSelection(true);
           }
-          startWarpOutTransition(upParentId);
+          startWarpOutTransition(getParentUpId());
           return;
         }
 
-        // Auto-Dive on pinch-in or '+' button (strictly into Me or folder nodes)
         if (!selectedEntryId && cam.dist < diveThreshold) {
           if (activeStage === 'core') {
             if (rootNode) {
@@ -1386,23 +1854,31 @@ export function buildCosmosHtml(): string {
           rootNode = rawNodesList[0];
         }
 
-        // Preserve current parent level if still valid; otherwise return to 'core'
         if (activeParentId && !nodesById[activeParentId]) {
           activeParentId = null;
         }
 
         var prevFit = baseFitDist;
-        applyActiveLevel(activeParentId, true);
+        applyActiveLevel(activeParentId, true, true);
         if (!hasInitialData && rawNodesList.length > 0 && activeStage === 'core') {
           hasInitialData = true;
           cam.dist = baseFitDist;
           cam.goalDist = baseFitDist;
           syncCameraMatrices();
-        } else if (Math.abs(cam.goalDist - prevFit) < 2 || cam.dist === prevFit) {
+        } else if (activeStage !== 'cluster' && (Math.abs(cam.goalDist - prevFit) < 2 || cam.dist === prevFit)) {
           cam.dist = baseFitDist;
           cam.goalDist = baseFitDist;
           syncCameraMatrices();
         }
+      }
+
+      function focusStar(body) {
+        selectedEntryId = body.data.id;
+        skyGoalQuat = quatAlignForward(skyQuat, body.wx, body.wy, body.wz);
+        skyHasGoal = true;
+        skyVelX = 0;
+        skyVelY = 0;
+        postToRN({ type: 'SELECT_STAR', nodeId: body.data.id });
       }
 
       function focusEntry(entryBody) {
@@ -1413,20 +1889,31 @@ export function buildCosmosHtml(): string {
         cam.goalDist = clamp(Math.min(cam.goalDist, baseFitDist * 0.68), MIN_DIST, MAX_DIST);
         cam.velYaw = 0;
         cam.velPitch = 0;
-        postToRN({ type: 'SELECT_ENTRY', nodeId: entryBody.data.id });
+        postToRN({ type: 'SELECT_STAR', nodeId: entryBody.data.id });
       }
 
       function clearSelection(notifyRN) {
         selectedEntryId = null;
-        cam.goalTx = 0;
-        cam.goalTy = 0;
-        cam.goalTz = 0;
+        if (activeStage !== 'cluster') {
+          cam.goalTx = 0;
+          cam.goalTy = 0;
+          cam.goalTz = 0;
+        }
         if (notifyRN) {
           postToRN({ type: 'CLEAR_SELECTION' });
         }
       }
 
       function resetCamera(clearSel) {
+        if (activeStage === 'cluster') {
+          skyGoalFov = SKY_FOV_WIDE;
+          skyOverPull = 1.0;
+          skyHasGoal = false;
+          if (clearSel) {
+            selectedEntryId = null;
+          }
+          return;
+        }
         cam.goalYaw = DEFAULT_YAW;
         cam.goalPitch = DEFAULT_PITCH;
         cam.goalDist = baseFitDist;
@@ -1476,7 +1963,6 @@ export function buildCosmosHtml(): string {
         if (Math.hypot(sx - pCore.sx, sy - pCore.sy) <= hitRadius) {
           return true;
         }
-        // Cover the "Me" label directly beneath the globe as well
         var labelCenterY = pCore.sy + meScreenRadius + 15;
         return Math.abs(sx - pCore.sx) <= 56 && Math.abs(sy - labelCenterY) <= 24;
       }
@@ -1484,7 +1970,6 @@ export function buildCosmosHtml(): string {
       function handleTapAt(sx, sy) {
         if (transition.mode !== 'idle') return;
 
-        // Stage 0: tapping "Me" dives straight into Stage 1 (Galaxies)
         if (activeStage === 'core') {
           var targetRootId =
             (activeAnchor && activeAnchor.data && activeAnchor.data.id) ||
@@ -1496,7 +1981,44 @@ export function buildCosmosHtml(): string {
           return;
         }
 
-        // Stages 1, 2, 3+: pick closest body in active level
+        if (activeStage === 'cluster') {
+          var bestStar = null;
+          var bestStarScore = Infinity;
+          var PICK_RADIUS = 28;
+
+          for (var si = 0; si < levelBodies.length; si++) {
+            var sb = levelBodies[si];
+            var sProj = projectWorldPoint(sb.wx, sb.wy, sb.wz);
+            if (!sProj) continue;
+            if (sProj.sx < -20 || sProj.sx > width + 20 || sProj.sy < -20 || sProj.sy > height + 20) {
+              continue;
+            }
+            var dist2D = Math.hypot(sx - sProj.sx, sy - sProj.sy);
+            if (dist2D <= PICK_RADIUS) {
+              var matchBoost = (skyFilter === 'all' || doesNodeMatchFilter(sb.data, skyFilter) || sb.isFolder) ? 0 : 12;
+              var score = dist2D + matchBoost;
+              if (score < bestStarScore) {
+                bestStarScore = score;
+                bestStar = sb;
+              }
+            }
+          }
+
+          if (bestStar) {
+            if (bestStar.data.nodeType === 'folder') {
+              startDiveTransition(bestStar.data.id, bestStar.wx, bestStar.wy, bestStar.wz);
+            } else {
+              focusStar(bestStar);
+            }
+          } else if (selectedEntryId) {
+            clearSelection(true);
+          } else {
+            postToRN({ type: 'CLEAR_SELECTION' });
+          }
+          return;
+        }
+
+        // Stages 1 & 2
         var bestBody = null;
         var bestScore = Infinity;
 
@@ -1504,12 +2026,12 @@ export function buildCosmosHtml(): string {
           var b = levelBodies[i];
           var proj = projectWorldPoint(b.wx, b.wy, b.wz);
           if (!proj) continue;
-          var dist2D = Math.hypot(sx - proj.sx, sy - proj.sy);
+          var d2 = Math.hypot(sx - proj.sx, sy - proj.sy);
           var maxHit = b.hitRadius || 36;
-          if (dist2D <= maxHit) {
-            var score = dist2D + proj.ndcZ * 4;
-            if (score < bestScore) {
-              bestScore = score;
+          if (d2 <= maxHit) {
+            var sc = d2 + proj.ndcZ * 4;
+            if (sc < bestScore) {
+              bestScore = sc;
               bestBody = b;
             }
           }
@@ -1545,12 +2067,20 @@ export function buildCosmosHtml(): string {
           gesture.hadMulti = false;
           cam.velYaw = 0;
           cam.velPitch = 0;
+          skyVelX = 0;
+          skyVelY = 0;
+          skyHasGoal = false;
         } else if (e.touches.length >= 2) {
           gesture.mode = 'pinch';
           gesture.hadMulti = true;
           gesture.pinchDist = Math.max(10, touchDistance(e.touches[0], e.touches[1]));
           cam.velYaw = 0;
           cam.velPitch = 0;
+          skyVelX = 0;
+          skyVelY = 0;
+          skyHasGoal = false;
+          skyOverPull = 1.0;
+          skyPinchStartedWide = skyGoalFov >= SKY_FOV_WIDE - 0.5;
         }
       }, { passive: false });
 
@@ -1568,14 +2098,28 @@ export function buildCosmosHtml(): string {
             Math.hypot(pos.x - gesture.startX, pos.y - gesture.startY)
           );
 
-          var dYaw = -dx * 0.0062;
-          var dPitch = dy * 0.0056;
-          cam.goalYaw += dYaw;
-          cam.yaw = cam.goalYaw;
-          cam.goalPitch = clamp(cam.goalPitch + dPitch, -1.28, 1.28);
-          cam.pitch = cam.goalPitch;
-          cam.velYaw = dYaw;
-          cam.velPitch = dPitch;
+          if (activeStage === 'cluster') {
+            var fovRad = (skyFov * Math.PI) / 180;
+            var angPerPx = (2.3 * Math.tan(fovRad * 0.5)) / Math.max(height, 300);
+            var dAngX = dy * angPerPx;
+            var dAngY = dx * angPerPx;
+            var totalAng = Math.hypot(dAngX, dAngY);
+            if (totalAng > 0.00001) {
+              var qStep = quatFromAxisAngle(dAngX, dAngY, 0, totalAng);
+              skyQuat = quatNormalize(quatMul(skyQuat, qStep));
+              skyVelX = clamp(dAngX, -0.14, 0.14);
+              skyVelY = clamp(dAngY, -0.14, 0.14);
+            }
+          } else {
+            var dYaw = -dx * 0.0062;
+            var dPitch = dy * 0.0056;
+            cam.goalYaw += dYaw;
+            cam.yaw = cam.goalYaw;
+            cam.goalPitch = clamp(cam.goalPitch + dPitch, -1.28, 1.28);
+            cam.pitch = cam.goalPitch;
+            cam.velYaw = dYaw;
+            cam.velPitch = dPitch;
+          }
         } else if (e.touches.length >= 2) {
           gesture.mode = 'pinch';
           gesture.hadMulti = true;
@@ -1585,6 +2129,34 @@ export function buildCosmosHtml(): string {
           gesture.pinchDist = nd;
 
           if (transition.mode !== 'idle') {
+            return;
+          }
+
+          if (activeStage === 'cluster') {
+            if (ratio < 1) {
+              // Fingers spreading apart -> Telescope Zoom IN
+              skyOverPull = 1.0;
+              skyPinchStartedWide = false;
+              skyGoalFov = clamp(skyGoalFov * ratio, SKY_FOV_MIN, SKY_FOV_WIDE);
+              skyFov = skyGoalFov;
+            } else if (ratio > 1) {
+              // Fingers pinching together -> Zoom OUT
+              if (skyGoalFov < SKY_FOV_WIDE - 0.5) {
+                skyGoalFov = clamp(skyGoalFov * ratio, SKY_FOV_MIN, SKY_FOV_WIDE);
+                skyFov = skyGoalFov;
+              } else if (skyPinchStartedWide && performance.now() >= zoomCooldownUntil) {
+                // Already at wide sky when pinch started: require deliberate pull past threshold
+                skyOverPull = clamp(skyOverPull * ratio, 1.0, 1.8);
+                skyGoalFov = clamp(SKY_FOV_WIDE + (skyOverPull - 1.0) * 18, SKY_FOV_WIDE, 80);
+                skyFov = skyGoalFov;
+                if (skyOverPull >= 1.38) {
+                  if (selectedEntryId) {
+                    clearSelection(true);
+                  }
+                  startWarpOutTransition(getParentUpId());
+                }
+              }
+            }
             return;
           }
 
@@ -1630,11 +2202,22 @@ export function buildCosmosHtml(): string {
           gesture.hadMulti = true;
           cam.velYaw = 0;
           cam.velPitch = 0;
+          skyVelX = 0;
+          skyVelY = 0;
+          skyOverPull = 1.0;
+          if (activeStage === 'cluster' && skyGoalFov > SKY_FOV_WIDE) {
+            skyGoalFov = SKY_FOV_WIDE;
+          }
           return;
         }
 
         if (e.touches.length === 0) {
           isTouching = false;
+          skyOverPull = 1.0;
+          if (activeStage === 'cluster' && transition.mode === 'idle' && skyGoalFov > SKY_FOV_WIDE) {
+            skyGoalFov = SKY_FOV_WIDE;
+          }
+
           var elapsed = performance.now() - gesture.startTime;
           var isCoreStage = activeStage === 'core';
           var tapMove = isCoreStage ? gesture.maxOffset : gesture.movedDist;
@@ -1648,6 +2231,14 @@ export function buildCosmosHtml(): string {
             var dTapDist = Math.hypot(tx - lastTapX, ty - lastTapY);
 
             if (isCoreStage && isStage0CoreHit(tx, ty)) {
+              if (pendingTapTimer) {
+                clearTimeout(pendingTapTimer);
+                pendingTapTimer = null;
+              }
+              lastTapTime = 0;
+              handleTapAt(tx, ty);
+            } else if (activeStage === 'cluster') {
+              // Observatory taps resolve immediately with zero double-tap delay
               if (pendingTapTimer) {
                 clearTimeout(pendingTapTimer);
                 pendingTapTimer = null;
@@ -1682,6 +2273,12 @@ export function buildCosmosHtml(): string {
         gesture.mode = 'none';
         cam.velYaw = 0;
         cam.velPitch = 0;
+        skyVelX = 0;
+        skyVelY = 0;
+        skyOverPull = 1.0;
+        if (activeStage === 'cluster' && transition.mode === 'idle' && skyGoalFov > SKY_FOV_WIDE) {
+          skyGoalFov = SKY_FOV_WIDE;
+        }
       });
 
       // ── Pause/Resume & Bridge Message Handling ───────────────────
@@ -1715,13 +2312,37 @@ export function buildCosmosHtml(): string {
 
         if (msg.type === 'SET_DATA') {
           setUniverseNodes(msg.nodes || []);
+        } else if (msg.type === 'SET_FILTER') {
+          var nextFilter = msg.filter === 'active' || msg.filter === 'top' ? msg.filter : 'all';
+          skyFilter = nextFilter;
+          if (selectedEntryId && activeStage === 'cluster' && nextFilter !== 'all') {
+            var selNode = nodesById[selectedEntryId];
+            if (!doesNodeMatchFilter(selNode, nextFilter)) {
+              clearSelection(true);
+            }
+          }
         } else if (msg.type === 'ZOOM_IN') {
           if (transition.mode === 'idle') {
-            cam.goalDist = clamp(cam.goalDist / 1.32, MIN_DIST, MAX_DIST);
+            if (activeStage === 'cluster') {
+              skyGoalFov = clamp(skyGoalFov / 1.32, SKY_FOV_MIN, SKY_FOV_WIDE);
+            } else {
+              cam.goalDist = clamp(cam.goalDist / 1.32, MIN_DIST, MAX_DIST);
+            }
           }
         } else if (msg.type === 'ZOOM_OUT') {
           if (transition.mode === 'idle') {
-            cam.goalDist = clamp(cam.goalDist * 1.32, MIN_DIST, MAX_DIST);
+            if (activeStage === 'cluster') {
+              if (skyGoalFov >= SKY_FOV_WIDE - 0.5) {
+                if (selectedEntryId) {
+                  clearSelection(true);
+                }
+                startWarpOutTransition(getParentUpId());
+              } else {
+                skyGoalFov = clamp(skyGoalFov * 1.32, SKY_FOV_MIN, SKY_FOV_WIDE);
+              }
+            } else {
+              cam.goalDist = clamp(cam.goalDist * 1.32, MIN_DIST, MAX_DIST);
+            }
           }
         } else if (msg.type === 'RESET_CAMERA') {
           resetCamera(true);
@@ -1770,7 +2391,7 @@ export function buildCosmosHtml(): string {
         var dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
         lastFrameTime = now;
 
-        // 1. Warp Transition Choreography (~420ms total)
+        // 1. Warp Transition Choreography
         if (transition.mode === 'outro') {
           transition.elapsed += dt;
           var tOut = clamp(transition.elapsed / transition.duration, 0, 1);
@@ -1778,21 +2399,26 @@ export function buildCosmosHtml(): string {
 
           if (tOut >= 1) {
             applyActiveLevel(transition.targetParentId, true);
-            cam.tx = 0;
-            cam.ty = 0;
-            cam.tz = 0;
-            cam.goalTx = 0;
-            cam.goalTy = 0;
-            cam.goalTz = 0;
-            cam.yaw = DEFAULT_YAW;
-            cam.goalYaw = DEFAULT_YAW;
-            cam.pitch = DEFAULT_PITCH;
-            cam.goalPitch = DEFAULT_PITCH;
-            cam.dist =
-              transition.direction === 'in'
-                ? clamp(baseFitDist * 1.35, MIN_DIST, MAX_DIST)
-                : clamp(baseFitDist * 0.68, MIN_DIST, MAX_DIST);
-            cam.goalDist = baseFitDist;
+            if (activeStage !== 'cluster') {
+              cam.tx = 0;
+              cam.ty = 0;
+              cam.tz = 0;
+              cam.goalTx = 0;
+              cam.goalTy = 0;
+              cam.goalTz = 0;
+              cam.yaw = DEFAULT_YAW;
+              cam.goalYaw = DEFAULT_YAW;
+              cam.pitch = DEFAULT_PITCH;
+              cam.goalPitch = DEFAULT_PITCH;
+              cam.dist =
+                transition.direction === 'in'
+                  ? clamp(baseFitDist * 1.35, MIN_DIST, MAX_DIST)
+                  : clamp(baseFitDist * 0.68, MIN_DIST, MAX_DIST);
+              cam.goalDist = baseFitDist;
+            } else {
+              skyFov = transition.direction === 'in' ? 84 : 52;
+              skyGoalFov = SKY_FOV_WIDE;
+            }
 
             transition.mode = 'intro';
             transition.elapsed = 0;
@@ -1810,7 +2436,7 @@ export function buildCosmosHtml(): string {
           }
         }
 
-        // 2. Smooth orbital drift (pauses cleanly when touching or inspecting an Entry)
+        // 2. Smooth drift / time
         var targetDrift = (isTouching || selectedEntryId !== null) ? 0 : 1;
         driftFactor = lerp(driftFactor, targetDrift, 1 - Math.exp(-6 * dt));
         driftTime += dt * driftFactor;
@@ -1818,42 +2444,68 @@ export function buildCosmosHtml(): string {
         globeAngle += dt * 0.13;
         spinTime += dt * 0.16 * driftFactor;
 
-        // 3. Drag inertia
-        if (!isTouching && gesture.mode !== 'orbit' && transition.mode === 'idle') {
-          if (Math.abs(cam.velYaw) > 0.0001 || Math.abs(cam.velPitch) > 0.0001) {
-            cam.goalYaw += cam.velYaw;
-            cam.goalPitch = clamp(cam.goalPitch + cam.velPitch, -1.28, 1.28);
-            cam.velYaw *= 0.91;
-            cam.velPitch *= 0.91;
-          }
-        }
-
-        // 4. Camera interpolation
+        // 3. Camera updates & inertia
         var camSpeed = transition.mode !== 'idle' ? 12 : 9;
         var ease = 1 - Math.exp(-camSpeed * dt);
-        cam.yaw = lerp(cam.yaw, cam.goalYaw, ease);
-        cam.pitch = lerp(cam.pitch, cam.goalPitch, ease);
-        cam.dist = lerp(cam.dist, cam.goalDist, ease);
-        cam.tx = lerp(cam.tx, cam.goalTx, ease);
-        cam.ty = lerp(cam.ty, cam.goalTy, ease);
-        cam.tz = lerp(cam.tz, cam.goalTz, ease);
 
-        updateActiveBodyPositions();
-
-        // Keep focused Entry tracked smoothly
-        if (selectedEntryId && transition.mode === 'idle') {
-          for (var sIdx = 0; sIdx < levelBodies.length; sIdx++) {
-            if (levelBodies[sIdx].data.id === selectedEntryId) {
-              cam.goalTx = levelBodies[sIdx].wx;
-              cam.goalTy = levelBodies[sIdx].wy;
-              cam.goalTz = levelBodies[sIdx].wz;
-              break;
+        if (activeStage === 'cluster') {
+          if (!isTouching && gesture.mode !== 'orbit' && transition.mode === 'idle') {
+            var frameScale = dt * 60;
+            var damp = Math.pow(0.92, frameScale);
+            if (Math.abs(skyVelX) > 0.00008 || Math.abs(skyVelY) > 0.00008) {
+              var iAngX = skyVelX * frameScale;
+              var iAngY = skyVelY * frameScale;
+              var iTotal = Math.hypot(iAngX, iAngY);
+              if (iTotal > 0.00001) {
+                var qInertia = quatFromAxisAngle(iAngX, iAngY, 0, iTotal);
+                skyQuat = quatNormalize(quatMul(skyQuat, qInertia));
+              }
+              skyVelX *= damp;
+              skyVelY *= damp;
+            } else {
+              skyVelX = 0;
+              skyVelY = 0;
             }
           }
+
+          if (skyHasGoal && !isTouching && transition.mode === 'idle') {
+            var slerpT = 1 - Math.exp(-7.5 * dt);
+            skyQuat = quatSlerp(skyQuat, skyGoalQuat, slerpT);
+            var qDot = Math.abs(
+              skyQuat[0] * skyGoalQuat[0] +
+              skyQuat[1] * skyGoalQuat[1] +
+              skyQuat[2] * skyGoalQuat[2] +
+              skyQuat[3] * skyGoalQuat[3]
+            );
+            if (qDot > 0.99992) {
+              skyQuat = skyGoalQuat.slice();
+              skyHasGoal = false;
+            }
+          }
+
+          if (gesture.mode !== 'pinch') {
+            skyFov = lerp(skyFov, skyGoalFov, ease);
+          }
+          emitZoomStateIfNeeded(false);
+        } else {
+          if (!isTouching && gesture.mode !== 'orbit' && transition.mode === 'idle') {
+            if (Math.abs(cam.velYaw) > 0.0001 || Math.abs(cam.velPitch) > 0.0001) {
+              cam.goalYaw += cam.velYaw;
+              cam.goalPitch = clamp(cam.goalPitch + cam.velPitch, -1.28, 1.28);
+              cam.velYaw *= 0.91;
+              cam.velPitch *= 0.91;
+            }
+          }
+
+          cam.yaw = lerp(cam.yaw, cam.goalYaw, ease);
+          cam.pitch = lerp(cam.pitch, cam.goalPitch, ease);
+          cam.dist = lerp(cam.dist, cam.goalDist, ease);
+          cam.tx = lerp(cam.tx, cam.goalTx, ease);
+          cam.ty = lerp(cam.ty, cam.goalTy, ease);
+          cam.tz = lerp(cam.tz, cam.goalTz, ease);
         }
 
         var projScaleY = syncCameraMatrices();
-
         checkZoomThresholds();
 
         gl.clearColor(0.016, 0.020, 0.039, 1.0);
@@ -1862,25 +2514,31 @@ export function buildCosmosHtml(): string {
 
         var sceneAlpha = transition.sceneAlpha;
 
-        // ── Draw Call 1: Deep 3D Starfield (Additive Exact Star Shader) ─
+        // ── Draw Call 1: Ambient Deep Sky & Milky Way Dust Band ──────
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.useProgram(starProg);
         gl.bindBuffer(gl.ARRAY_BUFFER, starBuf);
         gl.enableVertexAttribArray(starLoc.aPos);
+        gl.enableVertexAttribArray(starLoc.aColor);
         gl.enableVertexAttribArray(starLoc.aSize);
         gl.enableVertexAttribArray(starLoc.aAlpha);
-        gl.vertexAttribPointer(starLoc.aPos, 3, gl.FLOAT, false, 20, 0);
-        gl.vertexAttribPointer(starLoc.aSize, 1, gl.FLOAT, false, 20, 12);
-        gl.vertexAttribPointer(starLoc.aAlpha, 1, gl.FLOAT, false, 20, 16);
+        gl.enableVertexAttribArray(starLoc.aDust);
+        gl.vertexAttribPointer(starLoc.aPos, 3, gl.FLOAT, false, 36, 0);
+        gl.vertexAttribPointer(starLoc.aColor, 3, gl.FLOAT, false, 36, 12);
+        gl.vertexAttribPointer(starLoc.aSize, 1, gl.FLOAT, false, 36, 24);
+        gl.vertexAttribPointer(starLoc.aAlpha, 1, gl.FLOAT, false, 36, 28);
+        gl.vertexAttribPointer(starLoc.aDust, 1, gl.FLOAT, false, 36, 32);
         gl.uniformMatrix4fv(starLoc.uRotProj, false, matRotProj);
         gl.uniform1f(starLoc.uDpr, dpr);
         gl.uniform1f(starLoc.uMaxPt, maxPointSize);
-        gl.drawArrays(gl.POINTS, 0, STAR_COUNT);
+        gl.drawArrays(gl.POINTS, 0, TOTAL_BG_COUNT);
         gl.disableVertexAttribArray(starLoc.aPos);
+        gl.disableVertexAttribArray(starLoc.aColor);
         gl.disableVertexAttribArray(starLoc.aSize);
         gl.disableVertexAttribArray(starLoc.aAlpha);
+        gl.disableVertexAttribArray(starLoc.aDust);
 
-        // ── Draw Call 2: Stage 0 Dotted Fibonacci Globe ("Me", Zero Rings) ─
+        // ── Draw Call 2: Stage 0 Dotted Fibonacci Globe ("Me") ───────
         if (activeStage === 'core') {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.useProgram(globeProg);
@@ -1906,7 +2564,7 @@ export function buildCosmosHtml(): string {
           gl.disableVertexAttribArray(globeLoc.aIsSwirl);
         }
 
-        // ── Draw Call 3: Stage 1 Batched Spiral Particle Galaxies (Additive) ─
+        // ── Draw Call 3: Stage 1 Batched Spiral Particle Galaxies ────
         if (activeStage === 'galaxies' && galaxyPointCount > 0) {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
           gl.useProgram(galaxyProg);
@@ -1937,73 +2595,8 @@ export function buildCosmosHtml(): string {
           gl.disableVertexAttribArray(galaxyLoc.aAlpha);
         }
 
-        // ── Draw Call 4: Crisp Orbital Tracks (Stage 3+ Only) ─────
-        if (activeStage === 'cluster' && levelRings.length > 0) {
-          var totalRingSegs = 0;
-          for (var lr = 0; lr < levelRings.length; lr++) {
-            totalRingSegs += levelRings[lr].segs;
-          }
-          if (totalRingSegs > 0) {
-            var neededFloats = totalRingSegs * 2 * 7;
-            if (lineArray.length < neededFloats) {
-              lineArray = new Float32Array(Math.max(neededFloats, 2048));
-            }
-            var lOff = 0;
-
-            for (var rIdx = 0; rIdx < levelRings.length; rIdx++) {
-              var ring = levelRings[rIdx];
-              var rAlpha = selectedEntryId
-                ? (ring.ownerId === selectedEntryId ? 0.42 : 0.05)
-                : ring.baseAlpha;
-
-              for (var seg = 0; seg < ring.segs; seg++) {
-                var a0 = (seg / ring.segs) * Math.PI * 2;
-                var a1 = ((seg + 1) / ring.segs) * Math.PI * 2;
-                var p0 = tiltedCirclePoint(ring.r, a0, ring.tiltX, ring.tiltZ);
-                var p1 = tiltedCirclePoint(ring.r, a1, ring.tiltX, ring.tiltZ);
-
-                lineArray[lOff++] = ring.cx + p0[0];
-                lineArray[lOff++] = ring.cy + p0[1];
-                lineArray[lOff++] = ring.cz + p0[2];
-                lineArray[lOff++] = ring.rgb[0];
-                lineArray[lOff++] = ring.rgb[1];
-                lineArray[lOff++] = ring.rgb[2];
-                lineArray[lOff++] = rAlpha;
-
-                lineArray[lOff++] = ring.cx + p1[0];
-                lineArray[lOff++] = ring.cy + p1[1];
-                lineArray[lOff++] = ring.cz + p1[2];
-                lineArray[lOff++] = ring.rgb[0];
-                lineArray[lOff++] = ring.rgb[1];
-                lineArray[lOff++] = ring.rgb[2];
-                lineArray[lOff++] = rAlpha;
-              }
-            }
-
-            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-            gl.useProgram(lineProg);
-            gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, lineArray.subarray(0, lOff), gl.DYNAMIC_DRAW);
-            gl.enableVertexAttribArray(lineLoc.aPos);
-            gl.enableVertexAttribArray(lineLoc.aColor);
-            gl.enableVertexAttribArray(lineLoc.aAlpha);
-            gl.vertexAttribPointer(lineLoc.aPos, 3, gl.FLOAT, false, 28, 0);
-            gl.vertexAttribPointer(lineLoc.aColor, 3, gl.FLOAT, false, 28, 12);
-            gl.vertexAttribPointer(lineLoc.aAlpha, 1, gl.FLOAT, false, 28, 24);
-            gl.uniformMatrix4fv(lineLoc.uMvp, false, matMvp);
-            gl.uniform1f(lineLoc.uSceneAlpha, sceneAlpha);
-            gl.drawArrays(gl.LINES, 0, totalRingSegs * 2);
-            gl.disableVertexAttribArray(lineLoc.aPos);
-            gl.disableVertexAttribArray(lineLoc.aColor);
-            gl.disableVertexAttribArray(lineLoc.aAlpha);
-          }
-        }
-
-        // ── Draw Call 5: Cluster Stars, Central Sun & Procedural Planets ─
-        var planetQueue = [];
-        var fgStarQueue = [];
+        // ── Stage 3+ Observatory Geometry & Label Prep ───────────────
         var labelTargets = [];
-        var anchorW = Infinity;
 
         if (activeStage === 'core' && activeAnchor) {
           var coreP = projectWorldPoint(0, 0, 0);
@@ -2019,7 +2612,7 @@ export function buildCosmosHtml(): string {
             }
           }
         } else if (activeStage === 'system') {
-          // Stage 2 Star Cluster ONLY (no central sun, no rings)
+          var fgStarQueue = [];
           for (var si = 0; si < levelBodies.length; si++) {
             var sb = levelBodies[si];
             var stTargetA = !selectedEntryId || selectedEntryId === sb.data.id ? 1.0 : 0.25;
@@ -2034,273 +2627,507 @@ export function buildCosmosHtml(): string {
               rgb: sb.rgb,
               size: sb.starSize,
               alpha: sb.focusAlpha,
-              phase: sb.seedVal,
-              w: sProj.w
+              phase: sb.seedVal
             });
           }
+
+          if (fgStarQueue.length > 0) {
+            var fFloats = fgStarQueue.length * 9;
+            if (fgStarArray.length < fFloats) {
+              fgStarArray = new Float32Array(Math.max(fFloats, 256));
+            }
+            var fOff = 0;
+            for (var fs = 0; fs < fgStarQueue.length; fs++) {
+              var st = fgStarQueue[fs];
+              fgStarArray[fOff++] = st.wx;
+              fgStarArray[fOff++] = st.wy;
+              fgStarArray[fOff++] = st.wz;
+              fgStarArray[fOff++] = st.rgb[0];
+              fgStarArray[fOff++] = st.rgb[1];
+              fgStarArray[fOff++] = st.rgb[2];
+              fgStarArray[fOff++] = st.size;
+              fgStarArray[fOff++] = st.alpha;
+              fgStarArray[fOff++] = st.phase;
+            }
+
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+            gl.useProgram(fgStarProg);
+            gl.bindBuffer(gl.ARRAY_BUFFER, fgStarBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, fgStarArray.subarray(0, fOff), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(fgStarLoc.aPos);
+            gl.enableVertexAttribArray(fgStarLoc.aColor);
+            gl.enableVertexAttribArray(fgStarLoc.aSize);
+            gl.enableVertexAttribArray(fgStarLoc.aAlpha);
+            gl.enableVertexAttribArray(fgStarLoc.aPhase);
+            gl.vertexAttribPointer(fgStarLoc.aPos, 3, gl.FLOAT, false, 36, 0);
+            gl.vertexAttribPointer(fgStarLoc.aColor, 3, gl.FLOAT, false, 36, 12);
+            gl.vertexAttribPointer(fgStarLoc.aSize, 1, gl.FLOAT, false, 36, 24);
+            gl.vertexAttribPointer(fgStarLoc.aAlpha, 1, gl.FLOAT, false, 36, 28);
+            gl.vertexAttribPointer(fgStarLoc.aPhase, 1, gl.FLOAT, false, 36, 32);
+            gl.uniformMatrix4fv(fgStarLoc.uMvp, false, matMvp);
+            gl.uniform1f(fgStarLoc.uProjScaleY, projScaleY);
+            gl.uniform1f(fgStarLoc.uViewportH, height);
+            gl.uniform1f(fgStarLoc.uDpr, dpr);
+            gl.uniform1f(fgStarLoc.uMaxPt, maxPointSize);
+            gl.uniform1f(fgStarLoc.uSceneAlpha, sceneAlpha);
+            gl.uniform1f(fgStarLoc.uTime, totalTime);
+            gl.drawArrays(gl.POINTS, 0, fgStarQueue.length);
+            gl.disableVertexAttribArray(fgStarLoc.aPos);
+            gl.disableVertexAttribArray(fgStarLoc.aColor);
+            gl.disableVertexAttribArray(fgStarLoc.aSize);
+            gl.disableVertexAttribArray(fgStarLoc.aAlpha);
+            gl.disableVertexAttribArray(fgStarLoc.aPhase);
+          }
         } else {
-          // Stage 3+ ('cluster'): Radiant Central Star + Orbiting Procedural 3D Planets
-          if (activeAnchor) {
-            var aProj = projectWorldPoint(0, 0, 0);
-            if (aProj) {
-              anchorW = aProj.w;
-              fgStarQueue.push({
-                wx: 0,
-                wy: 0,
-                wz: 0,
-                rgb: activeAnchor.rgb,
-                size: activeAnchor.starSize,
-                alpha: selectedEntryId ? 0.55 : 1.0,
-                phase: activeAnchor.seedVal || 0.25,
-                w: aProj.w
-              });
+          // Stage 3+: 360° Celestial Observatory
+          var zoomFactor = SKY_FOV_WIDE / Math.max(1, skyFov);
+          var zoomT = clamp((SKY_FOV_WIDE - skyFov) / (SKY_FOV_WIDE - SKY_FOV_MIN), 0, 1);
+          var zoomBoost = lerp(1.0, 1.35, zoomT);
+          var fovRad = (skyFov * Math.PI) / 180;
+          var pxToWorld = (SKY_RADIUS / Math.max(height * 0.5, 150)) * Math.tan(fovRad * 0.5);
+
+          var filterEase = 1 - Math.exp(-10 * dt);
+          var folderBodies = [];
+          var selectedBody = null;
+
+          // Update smooth filter opacity + build Observatory star batch
+          var starFloats = levelBodies.length * 11;
+          if (skyStarArray.length < starFloats) {
+            skyStarArray = new Float32Array(Math.max(starFloats, 2048));
+          }
+          var ssOff = 0;
+
+          for (var bi = 0; bi < levelBodies.length; bi++) {
+            var bdy = levelBodies[bi];
+            var targetFA = getTargetFilterAlpha(bdy);
+            bdy.filterAlpha = lerp(bdy.filterAlpha, targetFA, filterEase);
+
+            if (bdy.isFolder) folderBodies.push(bdy);
+            if (selectedEntryId && bdy.data.id === selectedEntryId) {
+              selectedBody = bdy;
+            }
+
+            skyStarArray[ssOff++] = bdy.wx;
+            skyStarArray[ssOff++] = bdy.wy;
+            skyStarArray[ssOff++] = bdy.wz;
+            skyStarArray[ssOff++] = bdy.rgb[0];
+            skyStarArray[ssOff++] = bdy.rgb[1];
+            skyStarArray[ssOff++] = bdy.rgb[2];
+            skyStarArray[ssOff++] = bdy.starSize;
+            skyStarArray[ssOff++] = bdy.baseAlpha * bdy.filterAlpha;
+            skyStarArray[ssOff++] = bdy.spike;
+            skyStarArray[ssOff++] = bdy.seedVal;
+            skyStarArray[ssOff++] = bdy.twinkle;
+
+            var bProj = projectWorldPoint(bdy.wx, bdy.wy, bdy.wz);
+            if (bProj) {
+              labelTargets.push({ body: bdy, proj: bProj });
             }
           }
 
-          for (var ci = 0; ci < levelBodies.length; ci++) {
-            var cb = levelBodies[ci];
-            var targetAlpha = !selectedEntryId || selectedEntryId === cb.data.id ? 1.0 : 0.25;
-            cb.focusAlpha = lerp(cb.focusAlpha, targetAlpha, 1 - Math.exp(-10 * dt));
-
-            var cProj = projectWorldPoint(cb.wx, cb.wy, cb.wz);
-            if (!cProj) continue;
-            labelTargets.push({ body: cb, proj: cProj });
-
-            if (cb.isStar) {
-              fgStarQueue.push({
-                wx: cb.wx,
-                wy: cb.wy,
-                wz: cb.wz,
-                rgb: cb.rgb,
-                size: cb.starSize,
-                alpha: cb.focusAlpha,
-                phase: cb.seedVal,
-                w: cProj.w
-              });
-            } else {
-              planetQueue.push({
-                wx: cb.wx,
-                wy: cb.wy,
-                wz: cb.wz,
-                rgb: cb.rgb,
-                radius: cb.radius,
-                alpha: cb.focusAlpha,
-                seed: cb.seedVal,
-                selected: selectedEntryId === cb.data.id ? 1.0 : 0.0,
-                w: cProj.w
-              });
+          // Batched GL_LINES: Constellation filaments + folder diamond crosshairs + selection reticle
+          var lineSegCount = skyConstellations.length + folderBodies.length * 4 + (selectedBody ? 48 : 0);
+          if (lineSegCount > 0) {
+            var neededLineFloats = lineSegCount * 2 * 7;
+            if (lineArray.length < neededLineFloats) {
+              lineArray = new Float32Array(Math.max(neededLineFloats, 2048));
             }
-          }
-        }
+            var lOff = 0;
+            var baseLineAlpha = lerp(0.09, 0.18, zoomT);
 
-        function drawFgStars() {
-          if (fgStarQueue.length === 0) return;
-          // Stride: aPos(3) + aColor(3) + aSize(1) + aAlpha(1) + aPhase(1) = 9 floats
-          var fFloats = fgStarQueue.length * 9;
-          if (fgStarArray.length < fFloats) {
-            fgStarArray = new Float32Array(Math.max(fFloats, 256));
-          }
-          var fOff = 0;
-          for (var fs = 0; fs < fgStarQueue.length; fs++) {
-            var st = fgStarQueue[fs];
-            fgStarArray[fOff++] = st.wx;
-            fgStarArray[fOff++] = st.wy;
-            fgStarArray[fOff++] = st.wz;
-            fgStarArray[fOff++] = st.rgb[0];
-            fgStarArray[fOff++] = st.rgb[1];
-            fgStarArray[fOff++] = st.rgb[2];
-            fgStarArray[fOff++] = st.size;
-            fgStarArray[fOff++] = st.alpha;
-            fgStarArray[fOff++] = st.phase;
-          }
+            // 1. Franchise constellation lines
+            for (var ci = 0; ci < skyConstellations.length; ci++) {
+              var seg = skyConstellations[ci];
+              var aMatch = skyFilter === 'all' || doesNodeMatchFilter(seg.a.data, skyFilter);
+              var bMatch = skyFilter === 'all' || doesNodeMatchFilter(seg.b.data, skyFilter);
+              var segAlpha = baseLineAlpha;
+              if (skyFilter !== 'all') {
+                if (!aMatch && !bMatch) segAlpha = 0.02;
+                else if (!aMatch || !bMatch) segAlpha = 0.045;
+              }
+              if (selectedEntryId && (seg.a.data.id === selectedEntryId || seg.b.data.id === selectedEntryId)) {
+                segAlpha = Math.max(segAlpha, 0.24);
+              }
 
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-          gl.useProgram(fgStarProg);
-          gl.bindBuffer(gl.ARRAY_BUFFER, fgStarBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, fgStarArray.subarray(0, fOff), gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(fgStarLoc.aPos);
-          gl.enableVertexAttribArray(fgStarLoc.aColor);
-          gl.enableVertexAttribArray(fgStarLoc.aSize);
-          gl.enableVertexAttribArray(fgStarLoc.aAlpha);
-          gl.enableVertexAttribArray(fgStarLoc.aPhase);
-          gl.vertexAttribPointer(fgStarLoc.aPos, 3, gl.FLOAT, false, 36, 0);
-          gl.vertexAttribPointer(fgStarLoc.aColor, 3, gl.FLOAT, false, 36, 12);
-          gl.vertexAttribPointer(fgStarLoc.aSize, 1, gl.FLOAT, false, 36, 24);
-          gl.vertexAttribPointer(fgStarLoc.aAlpha, 1, gl.FLOAT, false, 36, 28);
-          gl.vertexAttribPointer(fgStarLoc.aPhase, 1, gl.FLOAT, false, 36, 32);
-          gl.uniformMatrix4fv(fgStarLoc.uMvp, false, matMvp);
-          gl.uniform1f(fgStarLoc.uProjScaleY, projScaleY);
-          gl.uniform1f(fgStarLoc.uViewportH, height);
-          gl.uniform1f(fgStarLoc.uDpr, dpr);
-          gl.uniform1f(fgStarLoc.uMaxPt, maxPointSize);
-          gl.uniform1f(fgStarLoc.uSceneAlpha, sceneAlpha);
-          gl.uniform1f(fgStarLoc.uTime, totalTime);
-          gl.drawArrays(gl.POINTS, 0, fgStarQueue.length);
-          gl.disableVertexAttribArray(fgStarLoc.aPos);
-          gl.disableVertexAttribArray(fgStarLoc.aColor);
-          gl.disableVertexAttribArray(fgStarLoc.aSize);
-          gl.disableVertexAttribArray(fgStarLoc.aAlpha);
-          gl.disableVertexAttribArray(fgStarLoc.aPhase);
-        }
+              lineArray[lOff++] = seg.a.wx;
+              lineArray[lOff++] = seg.a.wy;
+              lineArray[lOff++] = seg.a.wz;
+              lineArray[lOff++] = 0.745;
+              lineArray[lOff++] = 0.843;
+              lineArray[lOff++] = 1.0;
+              lineArray[lOff++] = segAlpha;
 
-        if (planetQueue.length > 0) {
-          planetQueue.sort(function (a, b) {
-            return b.w - a.w;
-          });
+              lineArray[lOff++] = seg.b.wx;
+              lineArray[lOff++] = seg.b.wy;
+              lineArray[lOff++] = seg.b.wz;
+              lineArray[lOff++] = 0.745;
+              lineArray[lOff++] = 0.843;
+              lineArray[lOff++] = 1.0;
+              lineArray[lOff++] = segAlpha;
+            }
 
-          // Stride: aPos(3) + aColor(3) + aRadius(1) + aAlpha(1) + aSeed(1) + aSelected(1) = 10 floats
-          var pFloats = planetQueue.length * 10;
-          if (planetArray.length < pFloats) {
-            planetArray = new Float32Array(Math.max(pFloats, 512));
-          }
-          var pOff = 0;
-          var behindSunCount = 0;
-          for (var rq = 0; rq < planetQueue.length; rq++) {
-            var item = planetQueue[rq];
-            if (item.w > anchorW) behindSunCount++;
-            planetArray[pOff++] = item.wx;
-            planetArray[pOff++] = item.wy;
-            planetArray[pOff++] = item.wz;
-            planetArray[pOff++] = item.rgb[0];
-            planetArray[pOff++] = item.rgb[1];
-            planetArray[pOff++] = item.rgb[2];
-            planetArray[pOff++] = item.radius;
-            planetArray[pOff++] = item.alpha;
-            planetArray[pOff++] = item.seed;
-            planetArray[pOff++] = item.selected;
-          }
+            // 2. Child-folder diamond crosshairs (for mixed folders)
+            var diaR = 9.5 * pxToWorld;
+            for (var fl = 0; fl < folderBodies.length; fl++) {
+              var fb = folderBodies[fl];
+              var fBasis = buildTangentBasis(fb.nx, fb.ny, fb.nz);
+              var topP = [
+                fb.wx + fBasis.B[0] * diaR,
+                fb.wy + fBasis.B[1] * diaR,
+                fb.wz + fBasis.B[2] * diaR
+              ];
+              var rightP = [
+                fb.wx + fBasis.T[0] * diaR,
+                fb.wy + fBasis.T[1] * diaR,
+                fb.wz + fBasis.T[2] * diaR
+              ];
+              var botP = [
+                fb.wx - fBasis.B[0] * diaR,
+                fb.wy - fBasis.B[1] * diaR,
+                fb.wz - fBasis.B[2] * diaR
+              ];
+              var leftP = [
+                fb.wx - fBasis.T[0] * diaR,
+                fb.wy - fBasis.T[1] * diaR,
+                fb.wz - fBasis.T[2] * diaR
+              ];
+              var corners = [
+                [topP, rightP],
+                [rightP, botP],
+                [botP, leftP],
+                [leftP, topP]
+              ];
+              var fAlpha = 0.44 * fb.filterAlpha;
+              for (var ce = 0; ce < 4; ce++) {
+                var pA = corners[ce][0];
+                var pB = corners[ce][1];
+                lineArray[lOff++] = pA[0]; lineArray[lOff++] = pA[1]; lineArray[lOff++] = pA[2];
+                lineArray[lOff++] = 0.78;  lineArray[lOff++] = 0.84;  lineArray[lOff++] = 0.96;
+                lineArray[lOff++] = fAlpha;
+                lineArray[lOff++] = pB[0]; lineArray[lOff++] = pB[1]; lineArray[lOff++] = pB[2];
+                lineArray[lOff++] = 0.78;  lineArray[lOff++] = 0.84;  lineArray[lOff++] = 0.96;
+                lineArray[lOff++] = fAlpha;
+              }
+            }
 
-          function bindAndDrawPlanets(startIdx, countIdx) {
-            if (countIdx <= 0) return;
+            // 3. Razor-thin 1px concentric target reticle around selected star
+            if (selectedBody) {
+              var sBasis = buildTangentBasis(selectedBody.nx, selectedBody.ny, selectedBody.nz);
+              var innerR = 14.5 * pxToWorld;
+              var outerR = 21.5 * pxToWorld;
+              var ringSegs = 24;
+
+              for (var rs = 0; rs < ringSegs; rs++) {
+                var a0 = (rs / ringSegs) * Math.PI * 2;
+                var a1 = ((rs + 1) / ringSegs) * Math.PI * 2;
+                var c0 = Math.cos(a0), s0 = Math.sin(a0);
+                var c1 = Math.cos(a1), s1 = Math.sin(a1);
+
+                // Inner ring
+                lineArray[lOff++] = selectedBody.wx + (sBasis.T[0] * c0 + sBasis.B[0] * s0) * innerR;
+                lineArray[lOff++] = selectedBody.wy + (sBasis.T[1] * c0 + sBasis.B[1] * s0) * innerR;
+                lineArray[lOff++] = selectedBody.wz + (sBasis.T[2] * c0 + sBasis.B[2] * s0) * innerR;
+                lineArray[lOff++] = 0.96; lineArray[lOff++] = 0.95; lineArray[lOff++] = 0.92;
+                lineArray[lOff++] = 0.76;
+
+                lineArray[lOff++] = selectedBody.wx + (sBasis.T[0] * c1 + sBasis.B[0] * s1) * innerR;
+                lineArray[lOff++] = selectedBody.wy + (sBasis.T[1] * c1 + sBasis.B[1] * s1) * innerR;
+                lineArray[lOff++] = selectedBody.wz + (sBasis.T[2] * c1 + sBasis.B[2] * s1) * innerR;
+                lineArray[lOff++] = 0.96; lineArray[lOff++] = 0.95; lineArray[lOff++] = 0.92;
+                lineArray[lOff++] = 0.76;
+
+                // Outer faint ring
+                lineArray[lOff++] = selectedBody.wx + (sBasis.T[0] * c0 + sBasis.B[0] * s0) * outerR;
+                lineArray[lOff++] = selectedBody.wy + (sBasis.T[1] * c0 + sBasis.B[1] * s0) * outerR;
+                lineArray[lOff++] = selectedBody.wz + (sBasis.T[2] * c0 + sBasis.B[2] * s0) * outerR;
+                lineArray[lOff++] = 0.85; lineArray[lOff++] = 0.88; lineArray[lOff++] = 0.95;
+                lineArray[lOff++] = 0.24;
+
+                lineArray[lOff++] = selectedBody.wx + (sBasis.T[0] * c1 + sBasis.B[0] * s1) * outerR;
+                lineArray[lOff++] = selectedBody.wy + (sBasis.T[1] * c1 + sBasis.B[1] * s1) * outerR;
+                lineArray[lOff++] = selectedBody.wz + (sBasis.T[2] * c1 + sBasis.B[2] * s1) * outerR;
+                lineArray[lOff++] = 0.85; lineArray[lOff++] = 0.88; lineArray[lOff++] = 0.95;
+                lineArray[lOff++] = 0.24;
+              }
+            }
+
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-            gl.useProgram(planetProg);
-            gl.bindBuffer(gl.ARRAY_BUFFER, planetBuf);
-            gl.enableVertexAttribArray(planetLoc.aPos);
-            gl.enableVertexAttribArray(planetLoc.aColor);
-            gl.enableVertexAttribArray(planetLoc.aRadius);
-            gl.enableVertexAttribArray(planetLoc.aAlpha);
-            gl.enableVertexAttribArray(planetLoc.aSeed);
-            gl.enableVertexAttribArray(planetLoc.aSelected);
-            gl.vertexAttribPointer(planetLoc.aPos, 3, gl.FLOAT, false, 40, 0);
-            gl.vertexAttribPointer(planetLoc.aColor, 3, gl.FLOAT, false, 40, 12);
-            gl.vertexAttribPointer(planetLoc.aRadius, 1, gl.FLOAT, false, 40, 24);
-            gl.vertexAttribPointer(planetLoc.aAlpha, 1, gl.FLOAT, false, 40, 28);
-            gl.vertexAttribPointer(planetLoc.aSeed, 1, gl.FLOAT, false, 40, 32);
-            gl.vertexAttribPointer(planetLoc.aSelected, 1, gl.FLOAT, false, 40, 36);
-            gl.uniformMatrix4fv(planetLoc.uMvp, false, matMvp);
-            gl.uniformMatrix4fv(planetLoc.uView, false, matView);
-            gl.uniform1f(planetLoc.uProjScaleY, projScaleY);
-            gl.uniform1f(planetLoc.uViewportH, height);
-            gl.uniform1f(planetLoc.uDpr, dpr);
-            gl.uniform1f(planetLoc.uMaxPt, maxPointSize);
-            gl.uniform1f(planetLoc.uSceneAlpha, sceneAlpha);
-            gl.uniform1f(planetLoc.uTime, totalTime);
-            gl.drawArrays(gl.POINTS, startIdx, countIdx);
-            gl.disableVertexAttribArray(planetLoc.aPos);
-            gl.disableVertexAttribArray(planetLoc.aColor);
-            gl.disableVertexAttribArray(planetLoc.aRadius);
-            gl.disableVertexAttribArray(planetLoc.aAlpha);
-            gl.disableVertexAttribArray(planetLoc.aSeed);
-            gl.disableVertexAttribArray(planetLoc.aSelected);
+            gl.useProgram(lineProg);
+            gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, lineArray.subarray(0, lOff), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(lineLoc.aPos);
+            gl.enableVertexAttribArray(lineLoc.aColor);
+            gl.enableVertexAttribArray(lineLoc.aAlpha);
+            gl.vertexAttribPointer(lineLoc.aPos, 3, gl.FLOAT, false, 28, 0);
+            gl.vertexAttribPointer(lineLoc.aColor, 3, gl.FLOAT, false, 28, 12);
+            gl.vertexAttribPointer(lineLoc.aAlpha, 1, gl.FLOAT, false, 28, 24);
+            gl.uniformMatrix4fv(lineLoc.uMvp, false, matMvp);
+            gl.uniform1f(lineLoc.uSceneAlpha, sceneAlpha);
+            gl.drawArrays(gl.LINES, 0, lineSegCount * 2);
+            gl.disableVertexAttribArray(lineLoc.aPos);
+            gl.disableVertexAttribArray(lineLoc.aColor);
+            gl.disableVertexAttribArray(lineLoc.aAlpha);
           }
 
-          gl.bindBuffer(gl.ARRAY_BUFFER, planetBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, planetArray.subarray(0, pOff), gl.DYNAMIC_DRAW);
-          bindAndDrawPlanets(0, behindSunCount);
-          drawFgStars();
-          bindAndDrawPlanets(behindSunCount, planetQueue.length - behindSunCount);
-        } else {
-          drawFgStars();
+          // Batched Observatory Stars Draw Call
+          if (levelBodies.length > 0) {
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+            gl.useProgram(skyStarProg);
+            gl.bindBuffer(gl.ARRAY_BUFFER, skyStarBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, skyStarArray.subarray(0, ssOff), gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(skyStarLoc.aPos);
+            gl.enableVertexAttribArray(skyStarLoc.aColor);
+            gl.enableVertexAttribArray(skyStarLoc.aSize);
+            gl.enableVertexAttribArray(skyStarLoc.aAlpha);
+            gl.enableVertexAttribArray(skyStarLoc.aSpike);
+            gl.enableVertexAttribArray(skyStarLoc.aPhase);
+            gl.enableVertexAttribArray(skyStarLoc.aTwinkle);
+            gl.vertexAttribPointer(skyStarLoc.aPos, 3, gl.FLOAT, false, 44, 0);
+            gl.vertexAttribPointer(skyStarLoc.aColor, 3, gl.FLOAT, false, 44, 12);
+            gl.vertexAttribPointer(skyStarLoc.aSize, 1, gl.FLOAT, false, 44, 24);
+            gl.vertexAttribPointer(skyStarLoc.aAlpha, 1, gl.FLOAT, false, 44, 28);
+            gl.vertexAttribPointer(skyStarLoc.aSpike, 1, gl.FLOAT, false, 44, 32);
+            gl.vertexAttribPointer(skyStarLoc.aPhase, 1, gl.FLOAT, false, 44, 36);
+            gl.vertexAttribPointer(skyStarLoc.aTwinkle, 1, gl.FLOAT, false, 44, 40);
+            gl.uniformMatrix4fv(skyStarLoc.uMvp, false, matMvp);
+            gl.uniform1f(skyStarLoc.uDpr, dpr);
+            gl.uniform1f(skyStarLoc.uMaxPt, maxPointSize);
+            gl.uniform1f(skyStarLoc.uSceneAlpha, sceneAlpha);
+            gl.uniform1f(skyStarLoc.uTime, totalTime);
+            gl.uniform1f(skyStarLoc.uZoomBoost, zoomBoost);
+            gl.drawArrays(gl.POINTS, 0, levelBodies.length);
+            gl.disableVertexAttribArray(skyStarLoc.aPos);
+            gl.disableVertexAttribArray(skyStarLoc.aColor);
+            gl.disableVertexAttribArray(skyStarLoc.aSize);
+            gl.disableVertexAttribArray(skyStarLoc.aAlpha);
+            gl.disableVertexAttribArray(skyStarLoc.aSpike);
+            gl.disableVertexAttribArray(skyStarLoc.aPhase);
+            gl.disableVertexAttribArray(skyStarLoc.aTwinkle);
+          }
         }
 
-        // ── Pooled GPU-Composited Labels (1-Level Active Bodies) ──
-        labelTargets.sort(function (a, b) {
-          var aSel = a.body.data.id === selectedEntryId ? 1000 : 0;
-          var bSel = b.body.data.id === selectedEntryId ? 1000 : 0;
-          return (bSel - b.proj.ndcZ * 40) - (aSel - a.proj.ndcZ * 40);
-        });
-
-        var placedBoxes = [];
+        // ── Pooled GPU-Composited Labels ─────────────────────────────
         var usedPool = 0;
 
-        for (var ltIdx = 0; ltIdx < labelTargets.length && usedPool < MAX_LABELS; ltIdx++) {
-          var lt = labelTargets[ltIdx];
-          var lBody = lt.body;
-          var lData = lBody.data;
-          var lProj = lt.proj;
-          var isSel = lData.id === selectedEntryId;
+        if (activeStage === 'cluster') {
+          var skyZoom = SKY_FOV_WIDE / Math.max(1, skyFov);
+          var skyZoomFade = clamp((skyZoom - 1.55) / (2.1 - 1.55), 0, 1);
+          var cx = width * 0.5;
+          var cy = height * 0.5;
 
-          if (lProj.sx < -40 || lProj.sx > width + 40 || lProj.sy < 46 || lProj.sy > height - 24) {
-            continue;
+          // Wide sky (< 1.55x): ZERO entry labels; only show mixed child-folder markers if present
+          var filteredTargets = [];
+          for (var ft = 0; ft < labelTargets.length; ft++) {
+            var ltItem = labelTargets[ft];
+            var isFolderMarker = ltItem.body.isFolder;
+            if (!isFolderMarker && skyZoom < 1.55) {
+              continue;
+            }
+            var lpProj = ltItem.proj;
+            if (lpProj.sx < 22 || lpProj.sx > width - 22 || lpProj.sy < 68 || lpProj.sy > height - 76) {
+              continue;
+            }
+            var isSelSky = ltItem.body.data.id === selectedEntryId;
+            var matchesSpotlight = skyFilter === 'all' || doesNodeMatchFilter(ltItem.body.data, skyFilter);
+            if (!isFolderMarker && !matchesSpotlight && !isSelSky) {
+              continue;
+            }
+
+            var distCenter = Math.hypot(lpProj.sx - cx, lpProj.sy - cy);
+            var ratingScore = typeof ltItem.body.data.rating === 'number' ? ltItem.body.data.rating * 12 : 0;
+            var priority =
+              (isSelSky ? 10000 : 0) +
+              (isFolderMarker ? 3000 : 0) +
+              (matchesSpotlight && skyFilter !== 'all' ? 2000 : 0) +
+              ratingScore -
+              distCenter * 1.5;
+
+            filteredTargets.push({
+              body: ltItem.body,
+              proj: lpProj,
+              priority: priority,
+              isSel: isSelSky,
+              isFolder: isFolderMarker
+            });
           }
 
-          var titleText = lData.title || '';
-          if (titleText.length > 22) {
-            titleText = titleText.slice(0, 21) + '…';
-          }
+          filteredTargets.sort(function (a, b) {
+            return b.priority - a.priority;
+          });
 
-          var visualR = activeStage === 'galaxies' ? 24 : activeStage === 'system' ? 14 : lBody.radius;
-          var cssRadius = (visualR * projScaleY / Math.max(1, lProj.w)) * (height * 0.5);
-          var approxW = titleText.length * 6.8 + 14;
-          var lx = clamp(lProj.sx, approxW * 0.5 + 10, width - approxW * 0.5 - 10);
-          var ly = lProj.sy + cssRadius + 8;
-          if (ly + 16 > height - 14) continue;
+          var skyPlaced = [];
+          var skyZoomBoost = lerp(1.0, 1.35, clamp((SKY_FOV_WIDE - skyFov) / (SKY_FOV_WIDE - SKY_FOV_MIN), 0, 1));
 
-          var box = {
-            left: lx - approxW * 0.5 - 4,
-            right: lx + approxW * 0.5 + 4,
-            top: ly - 3,
-            bottom: ly + 17
-          };
+          for (var siIdx = 0; siIdx < filteredTargets.length && usedPool < MAX_SKY_LABELS; siIdx++) {
+            var cand = filteredTargets[siIdx];
+            var cBody = cand.body;
+            var cData = cBody.data;
+            var cProj = cand.proj;
 
-          var overlaps = false;
-          for (var pb = 0; pb < placedBoxes.length; pb++) {
-            var ob = placedBoxes[pb];
-            if (
-              box.left < ob.right &&
-              box.right > ob.left &&
-              box.top < ob.bottom &&
-              box.bottom > ob.top
-            ) {
-              overlaps = true;
-              break;
+            var sTitle = cData.title || '';
+            if (sTitle.length > 24) {
+              sTitle = sTitle.slice(0, 23) + '…';
+            }
+
+            var approxW = sTitle.length * 6.5 + 14;
+            var sxClamped = clamp(cProj.sx, approxW * 0.5 + 14, width - approxW * 0.5 - 14);
+            var starCssR = (cBody.starSize * skyZoomBoost) * 0.5;
+            var syPos = cProj.sy + Math.max(starCssR, 5) + 7;
+            if (syPos + 18 > height - 68) continue;
+
+            var sBox = {
+              left: sxClamped - approxW * 0.5 - 6,
+              right: sxClamped + approxW * 0.5 + 6,
+              top: syPos - 4,
+              bottom: syPos + 18
+            };
+
+            var collides = false;
+            for (var sbIdx = 0; sbIdx < skyPlaced.length; sbIdx++) {
+              var ob = skyPlaced[sbIdx];
+              if (
+                sBox.left < ob.right &&
+                sBox.right > ob.left &&
+                sBox.top < ob.bottom &&
+                sBox.bottom > ob.top
+              ) {
+                collides = true;
+                break;
+              }
+            }
+            if (collides) continue;
+
+            skyPlaced.push(sBox);
+
+            var edgeX = clamp(Math.min(cProj.sx - 18, width - 18 - cProj.sx) / 36, 0, 1);
+            var edgeY = clamp(Math.min(cProj.sy - 64, height - 72 - cProj.sy) / 38, 0, 1);
+            var fadeAlpha = cand.isFolder
+              ? 0.82 * edgeX * edgeY * sceneAlpha
+              : skyZoomFade * edgeX * edgeY * cBody.filterAlpha * sceneAlpha;
+
+            if (fadeAlpha <= 0.02) continue;
+
+            var sSlot = labelPool[usedPool++];
+            var sCls = cand.isSel
+              ? 'cosmos-label sky-star-selected'
+              : cand.isFolder
+                ? 'cosmos-label sky-folder'
+                : 'cosmos-label sky-star';
+            var srx = Math.round(sxClamped);
+            var sry = Math.round(syPos);
+            var sOpStr = clamp(fadeAlpha, 0, 1).toFixed(2);
+
+            if (!sSlot.visible) {
+              sSlot.el.style.display = 'block';
+              sSlot.visible = true;
+            }
+            if (sSlot.cls !== sCls) {
+              sSlot.el.className = sCls;
+              sSlot.cls = sCls;
+            }
+            if (sSlot.text !== sTitle) {
+              sSlot.el.textContent = sTitle;
+              sSlot.text = sTitle;
+            }
+            if (sSlot.x !== srx || sSlot.y !== sry) {
+              sSlot.el.style.transform =
+                'translate3d(' + srx + 'px,' + sry + 'px,0) translateX(-50%)';
+              sSlot.x = srx;
+              sSlot.y = sry;
+            }
+            if (sSlot.opacity !== sOpStr) {
+              sSlot.el.style.opacity = sOpStr;
+              sSlot.opacity = sOpStr;
             }
           }
-          if (overlaps && !isSel) continue;
+        } else {
+          labelTargets.sort(function (a, b) {
+            var aSel = a.body.data.id === selectedEntryId ? 1000 : 0;
+            var bSel = b.body.data.id === selectedEntryId ? 1000 : 0;
+            return (bSel - b.proj.ndcZ * 40) - (aSel - a.proj.ndcZ * 40);
+          });
 
-          placedBoxes.push(box);
+          var placedBoxes = [];
 
-          var slot = labelPool[usedPool++];
-          var targetCls = isSel
-            ? 'cosmos-label selected'
-            : activeStage === 'core' || activeStage === 'galaxies' || lData.nodeType === 'folder'
-              ? 'cosmos-label major'
-              : 'cosmos-label';
-          var rx = Math.round(lx);
-          var ry = Math.round(ly);
-          var opStr = clamp(lBody.focusAlpha * sceneAlpha, 0, 1).toFixed(2);
+          for (var ltIdx = 0; ltIdx < labelTargets.length && usedPool < MAX_LABELS; ltIdx++) {
+            var lt = labelTargets[ltIdx];
+            var lBody = lt.body;
+            var lData = lBody.data;
+            var lProj = lt.proj;
+            var isSel = lData.id === selectedEntryId;
 
-          if (!slot.visible) {
-            slot.el.style.display = 'block';
-            slot.visible = true;
-          }
-          if (slot.cls !== targetCls) {
-            slot.el.className = targetCls;
-            slot.cls = targetCls;
-          }
-          if (slot.text !== titleText) {
-            slot.el.textContent = titleText;
-            slot.text = titleText;
-          }
-          if (slot.x !== rx || slot.y !== ry) {
-            slot.el.style.transform =
-              'translate3d(' + rx + 'px,' + ry + 'px,0) translateX(-50%)';
-            slot.x = rx;
-            slot.y = ry;
-          }
-          if (slot.opacity !== opStr) {
-            slot.el.style.opacity = opStr;
-            slot.opacity = opStr;
+            if (lProj.sx < -40 || lProj.sx > width + 40 || lProj.sy < 46 || lProj.sy > height - 24) {
+              continue;
+            }
+
+            var titleText = lData.title || '';
+            if (titleText.length > 22) {
+              titleText = titleText.slice(0, 21) + '…';
+            }
+
+            var visualR = activeStage === 'galaxies' ? 24 : activeStage === 'system' ? 14 : lBody.radius;
+            var cssRadius = (visualR * projScaleY / Math.max(1, lProj.w)) * (height * 0.5);
+            var approxW2 = titleText.length * 6.8 + 14;
+            var lx = clamp(lProj.sx, approxW2 * 0.5 + 10, width - approxW2 * 0.5 - 10);
+            var ly = lProj.sy + cssRadius + 8;
+            if (ly + 16 > height - 14) continue;
+
+            var box = {
+              left: lx - approxW2 * 0.5 - 4,
+              right: lx + approxW2 * 0.5 + 4,
+              top: ly - 3,
+              bottom: ly + 17
+            };
+
+            var overlaps = false;
+            for (var pb = 0; pb < placedBoxes.length; pb++) {
+              var ob2 = placedBoxes[pb];
+              if (
+                box.left < ob2.right &&
+                box.right > ob2.left &&
+                box.top < ob2.bottom &&
+                box.bottom > ob2.top
+              ) {
+                overlaps = true;
+                break;
+              }
+            }
+            if (overlaps && !isSel) continue;
+
+            placedBoxes.push(box);
+
+            var slot = labelPool[usedPool++];
+            var targetCls = isSel
+              ? 'cosmos-label selected'
+              : activeStage === 'core' || activeStage === 'galaxies' || lData.nodeType === 'folder'
+                ? 'cosmos-label major'
+                : 'cosmos-label';
+            var rx = Math.round(lx);
+            var ry = Math.round(ly);
+            var opStr = clamp(lBody.focusAlpha * sceneAlpha, 0, 1).toFixed(2);
+
+            if (!slot.visible) {
+              slot.el.style.display = 'block';
+              slot.visible = true;
+            }
+            if (slot.cls !== targetCls) {
+              slot.el.className = targetCls;
+              slot.cls = targetCls;
+            }
+            if (slot.text !== titleText) {
+              slot.el.textContent = titleText;
+              slot.text = titleText;
+            }
+            if (slot.x !== rx || slot.y !== ry) {
+              slot.el.style.transform =
+                'translate3d(' + rx + 'px,' + ry + 'px,0) translateX(-50%)';
+              slot.x = rx;
+              slot.y = ry;
+            }
+            if (slot.opacity !== opStr) {
+              slot.el.style.opacity = opStr;
+              slot.opacity = opStr;
+            }
           }
         }
 
