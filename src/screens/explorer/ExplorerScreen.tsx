@@ -151,6 +151,14 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     [children]
   );
 
+  const renameSiblings = useMemo(
+    () =>
+      selectedNode
+        ? children.filter((child) => child.id !== selectedNode.id)
+        : children,
+    [children, selectedNode]
+  );
+
   const effectiveSortMode: SortMode =
     sortMode === 'rating' && !hasEntryChildren ? 'alpha' : sortMode;
 
@@ -624,7 +632,9 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         <AddNodeFAB
           parentId={currentNode.id}
           parentDepth={currentNode.depth}
+          existingSiblings={children}
           onCreated={handleNodeCreated}
+          onSelectExisting={handleNodePress}
         />
       ) : null}
 
@@ -644,6 +654,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         nodeType={selectedNode?.nodeType}
         initialTitle={selectedNode?.title ?? ''}
         initialDescription={selectedNode?.description ?? null}
+        existingSiblings={renameSiblings}
         submitting={mutating}
         onSave={handleConfirmRename}
         onCancel={handleCloseModals}
