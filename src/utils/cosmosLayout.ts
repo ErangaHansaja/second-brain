@@ -113,6 +113,7 @@ export function buildCosmosGraphData(nodes: ParsedNode[]): {
       rating: node.rating ?? null,
       status: node.status ?? null,
       descendantCount,
+      metadata: node.metadata,
     });
   }
 

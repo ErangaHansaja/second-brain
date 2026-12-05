@@ -36,3 +36,10 @@ export function hapticSuccess(): void {
 export function hapticWarning(): void {
   void triggerNotification(Haptics.NotificationFeedbackType.Warning);
 }
+
+export function hapticSelection(): void {
+  if (Platform.OS === 'web') return;
+  void Haptics.selectionAsync().catch(() => {
+    // Ignore when haptics are unavailable or disabled in device settings
+  });
+}

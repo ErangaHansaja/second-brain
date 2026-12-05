@@ -1,7 +1,5 @@
-import { useLocalSearchParams } from 'expo-router';
-import ExplorerScreen from '@/screens/explorer/ExplorerScreen';
+import CosmosScreen from '@/screens/cosmos/CosmosScreen';
 
-export default function ExplorerRoute() {
-  const { nodeId } = useLocalSearchParams<{ nodeId?: string }>();
-  return <ExplorerScreen initialNodeId={nodeId} />;
+export default function CosmosRoute() {
+  return <CosmosScreen />;
 }
