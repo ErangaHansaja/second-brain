@@ -389,6 +389,9 @@ export default function CosmosScreen() {
             setDisplayZoomControls={false}
             showsHorizontalScrollIndicator={false}
             showsVerticalScrollIndicator={false}
+            onLoadStart={() => {
+              webViewReadyRef.current = false;
+            }}
             onMessage={handleWebViewMessage}
             containerStyle={styles.webView}
             style={styles.webView}

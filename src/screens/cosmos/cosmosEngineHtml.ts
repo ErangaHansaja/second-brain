@@ -120,9 +120,31 @@ export function buildCosmosHtml(): string {
       var height = window.innerHeight || 640;
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+      function getCanvasRect() {
+        var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          return rect;
+        }
+        return {
+          left: 0,
+          top: 0,
+          width: window.innerWidth || 360,
+          height: window.innerHeight || 640
+        };
+      }
+
+      function getTouchCanvasPos(touch) {
+        var rect = getCanvasRect();
+        return {
+          x: touch.clientX - rect.left,
+          y: touch.clientY - rect.top
+        };
+      }
+
       function resizeCanvas() {
-        width = window.innerWidth || 360;
-        height = window.innerHeight || 640;
+        var rect = getCanvasRect();
+        width = rect.width || window.innerWidth || 360;
+        height = rect.height || window.innerHeight || 640;
         dpr = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.max(1, Math.floor(width * dpr));
         canvas.height = Math.max(1, Math.floor(height * dpr));
@@ -136,6 +158,9 @@ export function buildCosmosHtml(): string {
           if (transition.mode === 'idle' && !selectedEntryId && Math.abs(cam.goalDist - prevBase) < 4) {
             cam.dist = baseFitDist;
             cam.goalDist = baseFitDist;
+          }
+          if (typeof syncCameraMatrices === 'function') {
+            syncCameraMatrices();
           }
         }
       }
@@ -687,6 +712,23 @@ export function buildCosmosHtml(): string {
         return f;
       }
 
+      function syncCameraMatrices() {
+        var cp = Math.cos(cam.pitch);
+        var sp = Math.sin(cam.pitch);
+        var cy = Math.cos(cam.yaw);
+        var sy = Math.sin(cam.yaw);
+        var eyeX = cam.tx + cam.dist * cp * sy;
+        var eyeY = cam.ty + cam.dist * sp;
+        var eyeZ = cam.tz + cam.dist * cp * cy;
+        var fovRad = (46 * Math.PI) / 180;
+        var aspect = width / Math.max(1, height);
+        return buildCameraMatrices(
+          eyeX, eyeY, eyeZ,
+          cam.tx, cam.ty, cam.tz,
+          fovRad, aspect, 10, 4000
+        );
+      }
+
       function projectWorldPoint(wx, wy, wz) {
         var cx = matMvp[0] * wx + matMvp[4] * wy + matMvp[8]  * wz + matMvp[12];
         var cy = matMvp[1] * wx + matMvp[5] * wy + matMvp[9]  * wz + matMvp[13];
@@ -1180,6 +1222,7 @@ export function buildCosmosHtml(): string {
         baseFitDist = computeStageDefaultDist();
         updateZoomBounds();
         updateActiveBodyPositions();
+        syncCameraMatrices();
 
         if (notifyRN) {
           postToRN({
@@ -1321,6 +1364,8 @@ export function buildCosmosHtml(): string {
         }
       }
 
+      var hasInitialData = false;
+
       function setUniverseNodes(rawNodes) {
         nodesById = {};
         childrenByParent = {};
@@ -1348,9 +1393,15 @@ export function buildCosmosHtml(): string {
 
         var prevFit = baseFitDist;
         applyActiveLevel(activeParentId, true);
-        if (Math.abs(cam.goalDist - prevFit) < 2 || cam.dist === prevFit) {
+        if (!hasInitialData && rawNodesList.length > 0 && activeStage === 'core') {
+          hasInitialData = true;
           cam.dist = baseFitDist;
           cam.goalDist = baseFitDist;
+          syncCameraMatrices();
+        } else if (Math.abs(cam.goalDist - prevFit) < 2 || cam.dist === prevFit) {
+          cam.dist = baseFitDist;
+          cam.goalDist = baseFitDist;
+          syncCameraMatrices();
         }
       }
 
@@ -1398,6 +1449,7 @@ export function buildCosmosHtml(): string {
         lastY: 0,
         startTime: 0,
         movedDist: 0,
+        maxOffset: 0,
         hadMulti: false,
         pinchDist: 0
       };
@@ -1413,16 +1465,33 @@ export function buildCosmosHtml(): string {
         return Math.sqrt(dx * dx + dy * dy);
       }
 
+      function isStage0CoreHit(sx, sy) {
+        syncCameraMatrices();
+        var pCore = projectWorldPoint(0, 0, 0);
+        if (!pCore) return false;
+        var fovRad = (46 * Math.PI) / 180;
+        var projScaleY = 1.0 / Math.tan(fovRad * 0.5);
+        var meScreenRadius = (GLOBE_RADIUS * projScaleY / Math.max(1, pCore.w)) * (height * 0.5);
+        var hitRadius = Math.max(meScreenRadius * 1.25, 95);
+        if (Math.hypot(sx - pCore.sx, sy - pCore.sy) <= hitRadius) {
+          return true;
+        }
+        // Cover the "Me" label directly beneath the globe as well
+        var labelCenterY = pCore.sy + meScreenRadius + 15;
+        return Math.abs(sx - pCore.sx) <= 56 && Math.abs(sy - labelCenterY) <= 24;
+      }
+
       function handleTapAt(sx, sy) {
         if (transition.mode !== 'idle') return;
 
         // Stage 0: tapping "Me" dives straight into Stage 1 (Galaxies)
         if (activeStage === 'core') {
-          if (activeAnchor) {
-            var pCore = projectWorldPoint(0, 0, 0);
-            if (pCore && Math.hypot(sx - pCore.sx, sy - pCore.sy) <= 68) {
-              startDiveTransition(activeAnchor.data.id, 0, 0, 0);
-            }
+          var targetRootId =
+            (activeAnchor && activeAnchor.data && activeAnchor.data.id) ||
+            (rootNode && rootNode.id) ||
+            null;
+          if (targetRootId && isStage0CoreHit(sx, sy)) {
+            startDiveTransition(targetRootId, 0, 0, 0);
           }
           return;
         }
@@ -1464,14 +1533,15 @@ export function buildCosmosHtml(): string {
         isTouching = true;
 
         if (e.touches.length === 1) {
-          var t = e.touches[0];
+          var pos = getTouchCanvasPos(e.touches[0]);
           gesture.mode = 'orbit';
-          gesture.startX = t.clientX;
-          gesture.startY = t.clientY;
-          gesture.lastX = t.clientX;
-          gesture.lastY = t.clientY;
+          gesture.startX = pos.x;
+          gesture.startY = pos.y;
+          gesture.lastX = pos.x;
+          gesture.lastY = pos.y;
           gesture.startTime = performance.now();
           gesture.movedDist = 0;
+          gesture.maxOffset = 0;
           gesture.hadMulti = false;
           cam.velYaw = 0;
           cam.velPitch = 0;
@@ -1487,12 +1557,16 @@ export function buildCosmosHtml(): string {
       canvas.addEventListener('touchmove', function (e) {
         e.preventDefault();
         if (e.touches.length === 1 && gesture.mode === 'orbit') {
-          var t = e.touches[0];
-          var dx = t.clientX - gesture.lastX;
-          var dy = t.clientY - gesture.lastY;
-          gesture.lastX = t.clientX;
-          gesture.lastY = t.clientY;
+          var pos = getTouchCanvasPos(e.touches[0]);
+          var dx = pos.x - gesture.lastX;
+          var dy = pos.y - gesture.lastY;
+          gesture.lastX = pos.x;
+          gesture.lastY = pos.y;
           gesture.movedDist += Math.hypot(dx, dy);
+          gesture.maxOffset = Math.max(
+            gesture.maxOffset,
+            Math.hypot(pos.x - gesture.startX, pos.y - gesture.startY)
+          );
 
           var dYaw = -dx * 0.0062;
           var dPitch = dy * 0.0056;
@@ -1520,8 +1594,10 @@ export function buildCosmosHtml(): string {
 
           // Pinch-focal steering toward nearest folder under pinch midpoint
           if (pinchDelta > 0 && (activeStage === 'galaxies' || activeStage === 'system')) {
-            var midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
-            var midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+            var mid0 = getTouchCanvasPos(e.touches[0]);
+            var mid1 = getTouchCanvasPos(e.touches[1]);
+            var midX = (mid0.x + mid1.x) * 0.5;
+            var midY = (mid0.y + mid1.y) * 0.5;
             var steerTarget = null;
             var bestMidDist = 140;
             for (var bi = 0; bi < levelBodies.length; bi++) {
@@ -1547,10 +1623,10 @@ export function buildCosmosHtml(): string {
       canvas.addEventListener('touchend', function (e) {
         e.preventDefault();
         if (e.touches.length === 1) {
-          var rem = e.touches[0];
+          var remPos = getTouchCanvasPos(e.touches[0]);
           gesture.mode = 'orbit';
-          gesture.lastX = rem.clientX;
-          gesture.lastY = rem.clientY;
+          gesture.lastX = remPos.x;
+          gesture.lastY = remPos.y;
           gesture.hadMulti = true;
           cam.velYaw = 0;
           cam.velPitch = 0;
@@ -1560,14 +1636,25 @@ export function buildCosmosHtml(): string {
         if (e.touches.length === 0) {
           isTouching = false;
           var elapsed = performance.now() - gesture.startTime;
+          var isCoreStage = activeStage === 'core';
+          var tapMove = isCoreStage ? gesture.maxOffset : gesture.movedDist;
+          var maxTapMove = isCoreStage ? 14 : 10;
+          var maxTapMs = isCoreStage ? 400 : 320;
 
-          if (!gesture.hadMulti && gesture.movedDist < 10 && elapsed < 320) {
+          if (!gesture.hadMulti && tapMove < maxTapMove && elapsed < maxTapMs) {
             var now = performance.now();
             var tx = gesture.startX;
             var ty = gesture.startY;
             var dTapDist = Math.hypot(tx - lastTapX, ty - lastTapY);
 
-            if (now - lastTapTime < 215 && dTapDist < 32) {
+            if (isCoreStage && isStage0CoreHit(tx, ty)) {
+              if (pendingTapTimer) {
+                clearTimeout(pendingTapTimer);
+                pendingTapTimer = null;
+              }
+              lastTapTime = 0;
+              handleTapAt(tx, ty);
+            } else if (now - lastTapTime < 215 && dTapDist < 32) {
               if (pendingTapTimer) {
                 clearTimeout(pendingTapTimer);
                 pendingTapTimer = null;
@@ -1765,21 +1852,7 @@ export function buildCosmosHtml(): string {
           }
         }
 
-        var cp = Math.cos(cam.pitch);
-        var sp = Math.sin(cam.pitch);
-        var cy = Math.cos(cam.yaw);
-        var sy = Math.sin(cam.yaw);
-        var eyeX = cam.tx + cam.dist * cp * sy;
-        var eyeY = cam.ty + cam.dist * sp;
-        var eyeZ = cam.tz + cam.dist * cp * cy;
-
-        var fovRad = (46 * Math.PI) / 180;
-        var aspect = width / Math.max(1, height);
-        var projScaleY = buildCameraMatrices(
-          eyeX, eyeY, eyeZ,
-          cam.tx, cam.ty, cam.tz,
-          fovRad, aspect, 10, 4000
-        );
+        var projScaleY = syncCameraMatrices();
 
         checkZoomThresholds();
 
@@ -2240,6 +2313,7 @@ export function buildCosmosHtml(): string {
         }
       }
 
+      syncCameraMatrices();
       startLoop();
       postToRN({ type: 'READY' });
     })();
