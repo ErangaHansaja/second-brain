@@ -1,0 +1,61 @@
+name: EAS Preview APK Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eas-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Build Android Preview APK on EAS
+        id: eas_build
+        run: |
+          eas build --platform android --profile preview --non-interactive --wait --json > eas-build.json
+          apk_url="$(jq -r 'if type == "array" then .[0].artifacts.buildUrl else .artifacts.buildUrl end' eas-build.json)"
+          if [ -z "$apk_url" ] || [ "$apk_url" = "null" ]; then
+            echo "Error: Failed to extract APK artifacts.buildUrl from eas-build.json"
+            cat eas-build.json
+            exit 1
+          fi
+          echo "apk_url=$apk_url" >> "$GITHUB_OUTPUT"
+
+      - name: Download APK and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_TAG="${{ github.event.release.tag_name }}"
+          APK_FILE="second-brain-${RELEASE_TAG}.apk"
+          curl -fsSL "${{ steps.eas_build.outputs.apk_url }}" -o "$APK_FILE"
+          if [ ! -s "$APK_FILE" ]; then
+            echo "Error: Downloaded APK file '$APK_FILE' is missing or empty"
+            exit 1
+          fi
+          ls -lh "$APK_FILE"
+          gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
