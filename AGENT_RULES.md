@@ -72,3 +72,13 @@ These rules apply to Step 2 and EVERY future development step in this repository
 - **Zero raw system emoji chrome:** Never use raw emojis (`🪐`, `🔍`, `⚙️`, etc.) as tab bar icons, button icons, or navigation chrome. Always use proper vector icons from `@expo/vector-icons` (`Ionicons` or `Feather`).
 - **User content exception:** Emojis are reserved strictly for user-selected folder/entry icons or preset visual category tags (stored as data, not hardcoded into UI navigation).
 
+---
+
+## 8. Semantic Versioning Policy
+- **Feature PRs keep current version:** Regular feature and fix PRs targeting `dev` must NOT bump `version` in `app.json` or `package.json`.
+- **Pre-release bump PR:** Right before merging `dev` → `main` for a release, cut a clean `chore/bump-vX.Y.Z` branch and open a PR to `dev` updating `"version"` in both `app.json` and `package.json` (`SettingsScreen` reads `Constants.expoConfig?.version` dynamically).
+- **SemVer increments:**
+  - `MAJOR` (`X.0.0`): Breaking SQLite schema changes or major architectural/UI redesigns.
+  - `MINOR` (`1.X.0`): Backward-compatible new features, screens, or significant enhancements.
+  - `PATCH` (`1.1.X`): Bug fixes, performance tweaks, or small UX refinements.
+

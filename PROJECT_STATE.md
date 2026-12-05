@@ -1,8 +1,8 @@
 # Second Brain — Living Project State
 
-> **Last Updated:** Step 16 (Android APK Size Optimization & GitHub Actions CI/CD) Completed  
-> **Active Branch:** `feat/step-16-apk-ci-optimization`  
-> **Base Branch (`dev`):** Synced with GitHub `origin/dev` at commit `b278077` (Step 15 merged via PR #15)
+> **Last Updated:** Pre-Release Version Bump (`v1.1.0`) Prepared  
+> **Active Branch:** `chore/bump-v1.1.0`  
+> **Base Branch (`dev`):** Synced with GitHub `origin/dev` at commit `246ed20` (Step 16 merged via PR #17)
 
 ---
 
@@ -25,7 +25,8 @@
 | **13** | Phase 2: Interactive Obsidian Cosmos View | `feat/step-13-cosmos-view` | ✅ **Merged to `dev`** (`652d9b0`) |
 | **14** | Phase 2: Hierarchical Dive-In Cosmos View | `feat/step-14-cosmos-drilldown` | ✅ **Merged to `dev`** (`74b17e8`) |
 | **15** | Explorer Daily-Driver Polish (Status Pills, Sort, Edit Folder) | `feat/step-15-explorer-polish` | ✅ **Merged to `dev`** (`b278077`) |
-| **16** | Android APK Size Optimization & GitHub Actions CI/CD | `feat/step-16-apk-ci-optimization` | 🟡 **Completed (PR Pending)** |
+| **16** | Android APK Size Optimization & GitHub Actions CI/CD | `feat/step-16-apk-ci-optimization` | ✅ **Merged to `dev`** (`246ed20`) |
+| **17** | Pre-Release Version Bump (`1.0.0` → `1.1.0`) & SemVer Policy | `chore/bump-v1.1.0` | 🟡 **Completed (PR Pending)** |
 
 ---
 
@@ -257,6 +258,6 @@ second-brain/
 
 ## 5. Next Immediate Step
 
-**Verify & Merge Step 16 (`feat/step-16-apk-ci-optimization`)**:
-- Add repository secret **`EXPO_TOKEN`** in GitHub Settings → Secrets and variables → Actions (see setup steps in [docs/walkthroughs/step-16.md](docs/walkthroughs/step-16.md)).
-- Verify PR Checks run on PR #16, merge PR #16 into `dev` on GitHub, and test cutting a GitHub Release to confirm automatic `arm64-v8a` APK build & asset attachment.
+**Merge `v1.1.0` Bump PR & Release to `main` (`chore/bump-v1.1.0`)**:
+- Merge this `chore/bump-v1.1.0` PR into `dev` on GitHub once PR Checks pass.
+- Merge `dev` → `main` and publish GitHub Release `v1.1.0` (with `EXPO_TOKEN` configured in GitHub Secrets) to trigger automatic `arm64-v8a` preview APK build & attachment (`second-brain-v1.1.0.apk`).
