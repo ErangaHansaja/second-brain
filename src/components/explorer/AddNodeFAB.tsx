@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import {
   Colors,
+  FontFamily,
   FontSize,
   FontWeight,
   Radius,
@@ -22,21 +23,40 @@ import {
   tierColor,
 } from '@/theme/tokens';
 import type { NodeType, ParsedNode } from '@/types';
+import { STATUS_PRESETS, type StatusConfig } from '@/constants/statuses';
 import { createNode } from '@/db/repository';
-import { hapticMedium } from '@/utils/haptics';
+import {
+  detectDuplicateKind,
+  scoreFuzzyMatch,
+} from '@/utils/fuzzySearch';
+import { hapticLight, hapticMedium, hapticWarning } from '@/utils/haptics';
 import { TextInputField } from '../common/TextInputField';
 
 export interface AddNodeFABProps {
   parentId: string;
   parentDepth: number;
+  existingSiblings?: ParsedNode[];
   onCreated: (node: ParsedNode) => void;
+  onSelectExisting?: (node: ParsedNode) => void;
   style?: StyleProp<ViewStyle>;
+}
+
+const PREVIEW_LIMIT = 4;
+
+function getStatusPreset(status: string | null): StatusConfig | null {
+  if (!status) return null;
+  if (status in STATUS_PRESETS) {
+    return STATUS_PRESETS[status as keyof typeof STATUS_PRESETS];
+  }
+  return null;
 }
 
 export function AddNodeFAB({
   parentId,
   parentDepth,
+  existingSiblings = [],
   onCreated,
+  onSelectExisting,
   style,
 }: AddNodeFABProps) {
   const isRoot = parentDepth === 0;
@@ -52,12 +72,14 @@ export function AddNodeFAB({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [allowSimilarOverride, setAllowSimilarOverride] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const resetForm = () => {
     setTitle('');
     setDescription('');
     setNodeType(getDefaultType(parentDepth));
+    setAllowSimilarOverride(false);
     setError(null);
   };
 
@@ -72,14 +94,84 @@ export function AddNodeFAB({
     setModalVisible(false);
   };
 
+  const handleOpenExisting = (node: ParsedNode) => {
+    if (isSubmitting) return;
+    hapticLight();
+    resetForm();
+    setModalVisible(false);
+    onSelectExisting?.(node);
+  };
+
   const effectiveNodeType: NodeType = isRoot ? 'folder' : nodeType;
   const isFolder = effectiveNodeType === 'folder';
+
+  const matchingSiblings = useMemo(() => {
+    const trimmed = title.trim();
+    if (trimmed.length < 2 || existingSiblings.length === 0) {
+      return [] as ParsedNode[];
+    }
+
+    const scored: { node: ParsedNode; score: number }[] = [];
+    for (const sibling of existingSiblings) {
+      const score = scoreFuzzyMatch(trimmed, sibling.title);
+      if (score > 0) {
+        scored.push({ node: sibling, score });
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.node.title.localeCompare(b.node.title, undefined, {
+        sensitivity: 'base',
+      });
+    });
+
+    return scored.slice(0, PREVIEW_LIMIT).map((item) => item.node);
+  }, [title, existingSiblings]);
+
+  const duplicateState = useMemo<{
+    kind: 'exact' | 'similar';
+    node: ParsedNode;
+  } | null>(() => {
+    const trimmed = title.trim();
+    if (!trimmed || existingSiblings.length === 0) {
+      return null;
+    }
+
+    let firstSimilar: ParsedNode | null = null;
+    for (const sibling of existingSiblings) {
+      const kind = detectDuplicateKind(trimmed, sibling.title);
+      if (kind === 'exact') {
+        return { kind: 'exact', node: sibling };
+      }
+      if (kind === 'similar' && !firstSimilar) {
+        firstSimilar = sibling;
+      }
+    }
+
+    return firstSimilar ? { kind: 'similar', node: firstSimilar } : null;
+  }, [title, existingSiblings]);
+
+  const isExactDuplicate = duplicateState?.kind === 'exact';
+  const isSimilarWarning = duplicateState?.kind === 'similar';
+  const showConfirmOverride = isSimilarWarning && allowSimilarOverride;
 
   const handleCreate = async () => {
     if (isSubmitting) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError('Title cannot be empty');
+      return;
+    }
+
+    if (isExactDuplicate) {
+      hapticWarning();
+      return;
+    }
+
+    if (isSimilarWarning && !allowSimilarOverride) {
+      hapticWarning();
+      setAllowSimilarOverride(true);
       return;
     }
 
@@ -199,7 +291,7 @@ export function AddNodeFAB({
               </View>
             ) : null}
 
-            {/* Form Fields */}
+            {/* Form Fields + Live Matching Sibling Preview */}
             <ScrollView
               style={styles.formScroll}
               keyboardShouldPersistTaps="handled"
@@ -209,6 +301,7 @@ export function AddNodeFAB({
                 value={title}
                 onChangeText={(t) => {
                   setTitle(t);
+                  if (allowSimilarOverride) setAllowSimilarOverride(false);
                   if (error) setError(null);
                 }}
                 placeholder={
@@ -221,6 +314,156 @@ export function AddNodeFAB({
                 onSubmitEditing={!isFolder ? handleCreate : undefined}
                 style={styles.inputSpacing}
               />
+
+              {/* Live Matching Siblings Preview */}
+              {matchingSiblings.length > 0 ? (
+                <View style={styles.previewCard}>
+                  <Text style={styles.previewHeader}>
+                    Already in this folder
+                  </Text>
+                  {matchingSiblings.map((sibling, index) => {
+                    const siblingIsFolder = sibling.nodeType === 'folder';
+                    const statusPreset = !siblingIsFolder
+                      ? getStatusPreset(sibling.status)
+                      : null;
+                    const hasRating =
+                      !siblingIsFolder &&
+                      sibling.rating !== null &&
+                      sibling.rating !== undefined;
+
+                    return (
+                      <Pressable
+                        key={sibling.id}
+                        style={({ pressed }) => [
+                          styles.previewRow,
+                          index > 0 && styles.previewRowDivider,
+                          pressed && styles.previewRowPressed,
+                        ]}
+                        onPress={() => handleOpenExisting(sibling)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open existing ${sibling.title}`}>
+                        <Ionicons
+                          name={
+                            siblingIsFolder
+                              ? 'folder-outline'
+                              : 'document-text-outline'
+                          }
+                          size={15}
+                          color={tierColor(sibling.depth)}
+                        />
+                        <Text style={styles.previewTitle} numberOfLines={1}>
+                          {sibling.title}
+                        </Text>
+
+                        {statusPreset ? (
+                          <View
+                            style={[
+                              styles.previewBadge,
+                              { borderColor: statusPreset.color },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.previewBadgeText,
+                                { color: statusPreset.color },
+                              ]}
+                              numberOfLines={1}>
+                              {statusPreset.label}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {hasRating ? (
+                          <View style={styles.previewRatingPill}>
+                            <Ionicons
+                              name="star"
+                              size={10}
+                              color={Colors.tier.core}
+                            />
+                            <Text style={styles.previewRatingText}>
+                              {sibling.rating}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        <Ionicons
+                          name="chevron-forward"
+                          size={14}
+                          color={Colors.text.muted}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              {/* Exact or Near-Duplicate Banner */}
+              {duplicateState ? (
+                <View
+                  style={[
+                    styles.guardBanner,
+                    isExactDuplicate
+                      ? styles.guardBannerExact
+                      : styles.guardBannerSimilar,
+                  ]}>
+                  <View style={styles.guardBannerRow}>
+                    <Ionicons
+                      name={
+                        isExactDuplicate
+                          ? 'close-circle-outline'
+                          : 'alert-circle-outline'
+                      }
+                      size={16}
+                      color={
+                        isExactDuplicate
+                          ? Colors.semantic.danger
+                          : Colors.semantic.warning
+                      }
+                    />
+                    <View style={styles.guardTextCol}>
+                      <Text
+                        style={[
+                          styles.guardText,
+                          isExactDuplicate
+                            ? styles.guardTextExact
+                            : styles.guardTextSimilar,
+                        ]}>
+                        {isExactDuplicate
+                          ? `Already exists in this folder: ${duplicateState.node.title}`
+                          : `Similar to '${duplicateState.node.title}' already in this folder`}
+                      </Text>
+                      {showConfirmOverride ? (
+                        <Text style={styles.guardSubtext}>
+                          Tap "Create Anyway" below to confirm creating a separate item.
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  {onSelectExisting ? (
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.openExistingBtn,
+                        isExactDuplicate
+                          ? styles.openExistingBtnExact
+                          : styles.openExistingBtnSimilar,
+                        pressed && styles.btnPressed,
+                      ]}
+                      onPress={() => handleOpenExisting(duplicateState.node)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open existing ${duplicateState.node.title}`}>
+                      <Text
+                        style={[
+                          styles.openExistingText,
+                          isExactDuplicate
+                            ? styles.openExistingTextExact
+                            : styles.openExistingTextSimilar,
+                        ]}>
+                        Open Existing
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
 
               {isFolder ? (
                 <TextInputField
@@ -250,14 +493,22 @@ export function AddNodeFAB({
               <Pressable
                 style={({ pressed }) => [
                   styles.submitBtn,
-                  pressed && styles.btnPressed,
+                  showConfirmOverride && styles.submitBtnOverride,
+                  isExactDuplicate && styles.submitBtnDisabled,
+                  pressed && !isExactDuplicate && styles.btnPressed,
                 ]}
                 onPress={handleCreate}
-                disabled={isSubmitting}>
+                disabled={isSubmitting || isExactDuplicate}>
                 {isSubmitting ? (
                   <ActivityIndicator size="small" color={Colors.bg.void} />
                 ) : (
-                  <Text style={styles.submitBtnText}>Create</Text>
+                  <Text
+                    style={[
+                      styles.submitBtnText,
+                      showConfirmOverride && styles.submitBtnOverrideText,
+                    ]}>
+                    {showConfirmOverride ? 'Create Anyway' : 'Create'}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -302,7 +553,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxWidth: 400,
-    maxHeight: '85%',
+    maxHeight: '86%',
     backgroundColor: Colors.bg.elevated,
     borderRadius: Radius.lg,
     borderWidth: 1,
@@ -352,10 +603,141 @@ const styles = StyleSheet.create({
     fontWeight: FontWeight.bold,
   },
   formScroll: {
-    maxHeight: 240,
+    maxHeight: 320,
   },
   inputSpacing: {
     marginBottom: Spacing.md,
+  },
+  previewCard: {
+    backgroundColor: Colors.bg.surface,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: Spacing.xs + 4,
+    marginBottom: Spacing.md,
+  },
+  previewHeader: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    color: Colors.text.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: Spacing.xs,
+  },
+  previewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
+    paddingVertical: Spacing.xs + 3,
+  },
+  previewRowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border.subtle,
+  },
+  previewRowPressed: {
+    opacity: 0.72,
+  },
+  previewTitle: {
+    flex: 1,
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.primary,
+  },
+  previewBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+  },
+  previewBadgeText: {
+    fontFamily: FontFamily.mono,
+    fontSize: 10,
+    fontWeight: FontWeight.medium,
+  },
+  previewRatingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.bg.elevated,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+  },
+  previewRatingText: {
+    fontFamily: FontFamily.mono,
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+    color: Colors.tier.core,
+  },
+  guardBanner: {
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: Spacing.sm,
+    marginBottom: Spacing.md,
+    gap: Spacing.xs + 2,
+  },
+  guardBannerExact: {
+    borderColor: Colors.semantic.danger,
+    backgroundColor: 'rgba(244, 63, 94, 0.08)',
+  },
+  guardBannerSimilar: {
+    borderColor: Colors.semantic.warning,
+    backgroundColor: 'rgba(245, 166, 35, 0.10)',
+  },
+  guardBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.xs + 2,
+  },
+  guardTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  guardText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    lineHeight: 16,
+  },
+  guardTextExact: {
+    color: Colors.semantic.danger,
+  },
+  guardTextSimilar: {
+    color: Colors.semantic.warning,
+  },
+  guardSubtext: {
+    fontSize: FontSize.xs,
+    color: Colors.text.secondary,
+  },
+  openExistingBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: Spacing.sm + 2,
+    paddingVertical: Spacing.xs + 1,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+  },
+  openExistingBtnExact: {
+    borderColor: Colors.semantic.danger,
+    backgroundColor: 'rgba(244, 63, 94, 0.14)',
+  },
+  openExistingBtnSimilar: {
+    borderColor: Colors.semantic.warning,
+    backgroundColor: 'rgba(245, 166, 35, 0.14)',
+  },
+  openExistingText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.bold,
+  },
+  openExistingTextExact: {
+    color: Colors.semantic.danger,
+  },
+  openExistingTextSimilar: {
+    color: Colors.semantic.warning,
   },
   actionRow: {
     flexDirection: 'row',
@@ -390,9 +772,20 @@ const styles = StyleSheet.create({
     minWidth: 80,
     alignItems: 'center',
   },
+  submitBtnOverride: {
+    backgroundColor: Colors.semantic.warning,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  submitBtnDisabled: {
+    opacity: 0.4,
+  },
   submitBtnText: {
     fontSize: FontSize.sm,
     fontWeight: FontWeight.bold,
+    color: Colors.bg.void,
+  },
+  submitBtnOverrideText: {
     color: Colors.bg.void,
   },
 });

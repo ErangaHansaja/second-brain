@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,13 +12,16 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, FontSize, FontWeight, Radius, Spacing } from '@/theme/tokens';
 import { TextInputField } from '@/components/common/TextInputField';
-import type { NodeType } from '@/types';
+import { detectDuplicateKind } from '@/utils/fuzzySearch';
+import { hapticWarning } from '@/utils/haptics';
+import type { NodeType, ParsedNode } from '@/types';
 
 export interface RenameNodeModalProps {
   visible: boolean;
   nodeType?: NodeType;
   initialTitle: string;
   initialDescription?: string | null;
+  existingSiblings?: ParsedNode[];
   submitting?: boolean;
   onSave: (
     newTitle: string,
@@ -32,6 +35,7 @@ export function RenameNodeModal({
   nodeType = 'entry',
   initialTitle,
   initialDescription = null,
+  existingSiblings = [],
   submitting = false,
   onSave,
   onCancel,
@@ -49,11 +53,27 @@ export function RenameNodeModal({
     }
   }, [visible, initialTitle, initialDescription]);
 
+  const exactDuplicate = useMemo(() => {
+    const trimmed = title.trim();
+    if (!visible || !trimmed || existingSiblings.length === 0) {
+      return null;
+    }
+    return (
+      existingSiblings.find(
+        (sibling) => detectDuplicateKind(trimmed, sibling.title) === 'exact'
+      ) ?? null
+    );
+  }, [visible, title, existingSiblings]);
+
   const handleSubmit = () => {
     if (submitting) return;
     const trimmed = title.trim();
     if (!trimmed) {
       setError('Title cannot be empty');
+      return;
+    }
+    if (exactDuplicate) {
+      hapticWarning();
       return;
     }
     const trimmedDescription = description.trim();
@@ -64,6 +84,12 @@ export function RenameNodeModal({
       : null;
     onSave(trimmed, nextDescription);
   };
+
+  const displayError =
+    error ??
+    (exactDuplicate
+      ? `Already exists in this folder: ${exactDuplicate.title}`
+      : null);
 
   return (
     <Modal
@@ -96,7 +122,7 @@ export function RenameNodeModal({
             placeholder={isFolder ? 'Enter folder title...' : 'Enter new title...'}
             autoFocus
             selectTextOnFocus
-            error={error}
+            error={displayError}
             returnKeyType={isFolder ? 'next' : 'done'}
             onSubmitEditing={isFolder ? undefined : handleSubmit}
             style={styles.input}
@@ -129,11 +155,11 @@ export function RenameNodeModal({
             <Pressable
               style={({ pressed }) => [
                 styles.saveBtn,
-                pressed && styles.btnPressed,
-                submitting && styles.saveDisabled,
+                pressed && !exactDuplicate && styles.btnPressed,
+                (submitting || Boolean(exactDuplicate)) && styles.saveDisabled,
               ]}
               onPress={handleSubmit}
-              disabled={submitting}>
+              disabled={submitting || Boolean(exactDuplicate)}>
               {submitting ? (
                 <ActivityIndicator size="small" color={Colors.bg.void} />
               ) : (
