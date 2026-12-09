@@ -767,6 +767,7 @@ export default function ExplorerScreen({
         <AddNodeFAB
           parentId={currentNode.id}
           parentDepth={currentNode.depth}
+          pillar={activePillar}
           existingSiblings={children}
           onCreated={handleNodeCreated}
           onSelectExisting={handleNodePress}
