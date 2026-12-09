@@ -64,7 +64,11 @@ export function NodeActionsModal({
                 <Text style={styles.title} numberOfLines={1}>
                   {node.title}
                 </Text>
-                <TierBadge depth={node.depth} style={styles.tierBadge} />
+                <TierBadge
+                  depth={node.depth}
+                  pillar={node.pillar}
+                  style={styles.tierBadge}
+                />
               </View>
             </View>
 
