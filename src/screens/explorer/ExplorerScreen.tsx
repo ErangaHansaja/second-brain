@@ -254,7 +254,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     try {
       setSeeding(true);
       setBanner(null);
-      await seedStarterTemplates(rootNode.id);
+      await seedStarterTemplates(currentNode?.pillar ?? 'core');
       hapticSuccess();
       handleRefresh();
       setBanner({ type: 'info', message: 'Starter categories loaded' });

@@ -1,6 +1,9 @@
 import { AnySQLiteColumn, sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
+export const NODE_PILLARS = ['core', 'soul', 'gear'] as const;
+export type NodePillar = (typeof NODE_PILLARS)[number];
+
 export const nodes = sqliteTable('nodes', {
   // ── Identity ──────────────────────────────────────────────────
   id: text('id').primaryKey(),
@@ -8,6 +11,11 @@ export const nodes = sqliteTable('nodes', {
     (): AnySQLiteColumn => nodes.id,
     { onDelete: 'cascade' }
   ),
+  pillar: text('pillar', {
+    enum: ['core', 'soul', 'gear'],
+  })
+    .notNull()
+    .default('core'),
 
   // ── Content ───────────────────────────────────────────────────
   title: text('title').notNull(),

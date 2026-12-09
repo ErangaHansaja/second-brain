@@ -30,6 +30,12 @@ export const Colors = {
     planet: '#2DD4BF',       // Orbital Teal (depth 3)
     moon: '#94A3B8',         // Lunar Silver (depth 4+)
   },
+  // Three-Pillar Accents (Obsidian restrained)
+  pillar: {
+    core: '#F5A623',         // Warm Event Horizon Amber ("Me")
+    soul: '#A5B4FC',         // Luminous Ice-Violet ("Soul")
+    gear: '#CBD5E1',         // Brushed Silver ("Gear")
+  },
   // Semantic signals
   semantic: {
     success: '#2DD4BF',

@@ -1,4 +1,5 @@
 export * from './useRootNode';
+export * from './usePillarRoots';
 export * from './useNode';
 export * from './useChildren';
 export * from './useAncestors';
