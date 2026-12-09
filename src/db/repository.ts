@@ -1,25 +1,28 @@
 import * as Crypto from 'expo-crypto';
-import { asc, eq, isNull, desc, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, desc, sql } from 'drizzle-orm';
 import { db, expoDb } from './client';
 import { nodes, type Node, type NewNode } from './schema';
 import { Colors } from '../theme/tokens';
-import { STARTER_TEMPLATES } from '../constants/starterTemplates';
+import { PILLAR_STARTER_TEMPLATES } from '../constants/starterTemplates';
 import { scoreFuzzyMatch } from '../utils/fuzzySearch';
-import type {
-  BreadcrumbItem,
-  CreateNodeInput,
-  DatabaseStats,
-  ExportedDatabase,
-  ParsedNode,
-  SearchFilters,
-  SearchResult,
-  UpdateNodePatch,
+import {
+  NODE_PILLARS,
+  type BreadcrumbItem,
+  type CreateNodeInput,
+  type DatabaseStats,
+  type ExportedDatabase,
+  type NodePillar,
+  type ParsedNode,
+  type SearchFilters,
+  type SearchResult,
+  type UpdateNodePatch,
 } from '../types';
 
 // ── Raw Row Type with Aliased Column Names ─────────────────────────
 export interface RawNodeRow {
   id: string;
   parentId: string | null;
+  pillar: NodePillar | string | null;
   title: string;
   nodeType: 'folder' | 'entry';
   depth: number;
@@ -39,6 +42,7 @@ export interface RawNodeRow {
 const ALIASED_COLUMNS = `
   id,
   parent_id AS parentId,
+  pillar,
   title,
   node_type AS nodeType,
   depth,
@@ -53,6 +57,34 @@ const ALIASED_COLUMNS = `
   created_at AS createdAt,
   updated_at AS updatedAt
 `;
+
+const PILLAR_ROOT_CONFIG: Record<
+  NodePillar,
+  { title: string; icon: string; color: string }
+> = {
+  core: {
+    title: 'Me',
+    icon: 'planet-outline',
+    color: Colors.pillar.core,
+  },
+  soul: {
+    title: 'Soul',
+    icon: 'sparkles-outline',
+    color: Colors.pillar.soul,
+  },
+  gear: {
+    title: 'Gear',
+    icon: 'cube-outline',
+    color: Colors.pillar.gear,
+  },
+};
+
+function normalizePillar(rawPillar: unknown): NodePillar {
+  if (rawPillar === 'soul' || rawPillar === 'gear') {
+    return rawPillar;
+  }
+  return 'core';
+}
 
 // ── Internal Helpers ───────────────────────────────────────────────
 export function parseNode(raw: Node | RawNodeRow): ParsedNode {
@@ -79,6 +111,7 @@ export function parseNode(raw: Node | RawNodeRow): ParsedNode {
   return {
     id: raw.id,
     parentId: raw.parentId,
+    pillar: normalizePillar(raw.pillar),
     title: raw.title,
     nodeType: raw.nodeType as 'folder' | 'entry',
     depth: raw.depth,
@@ -96,43 +129,101 @@ export function parseNode(raw: Node | RawNodeRow): ParsedNode {
 }
 
 // ── Root Node Bootstrap ────────────────────────────────────────────
+function ensurePillarRootsSync(): Record<NodePillar, ParsedNode> {
+  const now = new Date().toISOString();
+  let rootsByPillar!: Record<NodePillar, ParsedNode>;
+
+  expoDb.withTransactionSync(() => {
+    const existingRows = expoDb.getAllSync<RawNodeRow>(
+      `SELECT ${ALIASED_COLUMNS}
+       FROM nodes
+       WHERE depth = 0 AND parent_id IS NULL
+       ORDER BY created_at ASC;`
+    );
+
+    const found: Partial<Record<NodePillar, ParsedNode>> = {};
+    for (const row of existingRows) {
+      const parsed = parseNode(row);
+      if (!found[parsed.pillar]) {
+        found[parsed.pillar] = parsed;
+      }
+    }
+
+    for (const pillar of NODE_PILLARS) {
+      if (!found[pillar]) {
+        const cfg = PILLAR_ROOT_CONFIG[pillar];
+        const rootId = Crypto.randomUUID();
+        expoDb.runSync(
+          `INSERT INTO nodes (
+            id, parent_id, pillar, title, node_type, depth, icon, color, tags, metadata, created_at, updated_at
+          ) VALUES (?, NULL, ?, ?, 'folder', 0, ?, ?, '[]', '{}', ?, ?);`,
+          [rootId, pillar, cfg.title, cfg.icon, cfg.color, now, now]
+        );
+        const createdRows = expoDb.getAllSync<RawNodeRow>(
+          `SELECT ${ALIASED_COLUMNS} FROM nodes WHERE id = ? LIMIT 1;`,
+          [rootId]
+        );
+        if (!createdRows[0]) {
+          throw new Error(`Failed to create ${pillar} root node`);
+        }
+        found[pillar] = parseNode(createdRows[0]);
+      }
+    }
+
+    rootsByPillar = {
+      core: found.core!,
+      soul: found.soul!,
+      gear: found.gear!,
+    };
+  });
+
+  return rootsByPillar;
+}
+
 /**
- * Ensures the singleton root "Me" node exists.
- * If not found, creates it with depth = 0 and returns it.
+ * Guarantees all three depth=0 pillar roots ("Me", "Soul", "Gear") exist.
  */
-export async function ensureRootNode(): Promise<ParsedNode> {
-  const existing = await db
+export async function ensurePillarRoots(): Promise<Record<NodePillar, ParsedNode>> {
+  return ensurePillarRootsSync();
+}
+
+/**
+ * Retrieves the depth=0 root node for a specific pillar, or null if missing.
+ */
+export async function getPillarRoot(
+  pillar: NodePillar
+): Promise<ParsedNode | null> {
+  const rows = await db
     .select()
     .from(nodes)
-    .where(isNull(nodes.parentId))
+    .where(
+      and(
+        eq(nodes.depth, 0),
+        isNull(nodes.parentId),
+        eq(nodes.pillar, pillar)
+      )
+    )
     .limit(1);
 
-  if (existing[0]) {
-    return parseNode(existing[0]);
+  if (!rows[0]) {
+    return null;
   }
+  return parseNode(rows[0]);
+}
 
-  const now = new Date().toISOString();
-  const rootId = Crypto.randomUUID();
-  const newRoot: NewNode = {
-    id: rootId,
-    parentId: null,
-    title: 'Me',
-    nodeType: 'folder',
-    depth: 0,
-    icon: 'planet-outline',
-    color: Colors.tier.core,
-    tags: '[]',
-    metadata: '{}',
-    createdAt: now,
-    updatedAt: now,
-  };
+/**
+ * Retrieves the Core ("Me") root node specifically (`depth = 0 AND pillar = 'core'`).
+ */
+export async function getRootNode(): Promise<ParsedNode | null> {
+  return getPillarRoot('core');
+}
 
-  await db.insert(nodes).values(newRoot);
-  const created = await getNode(rootId);
-  if (!created) {
-    throw new Error('Failed to create root node');
-  }
-  return created;
+/**
+ * Ensures all three pillar roots exist and returns the Core ("Me") root node.
+ */
+export async function ensureRootNode(): Promise<ParsedNode> {
+  const roots = ensurePillarRootsSync();
+  return roots.core;
 }
 
 // ── Basic CRUD Operations ──────────────────────────────────────────
@@ -205,18 +296,25 @@ export async function createNode(input: CreateNodeInput): Promise<ParsedNode> {
   const id = input.id ?? Crypto.randomUUID();
   const depth = parent.depth + 1;
   const now = new Date().toISOString();
+  const isEntry = input.nodeType === 'entry';
+  const allowCoreMediaFields = isEntry && parent.pillar === 'core';
+  const trimmedNotes = input.notes?.trim();
 
   const row: NewNode = {
     id,
     parentId: input.parentId,
+    pillar: parent.pillar,
     title,
     nodeType: input.nodeType,
     depth,
     icon: input.icon ?? (input.nodeType === 'folder' ? 'folder-outline' : 'document-text-outline'),
     color: input.color ?? (input.nodeType === 'folder' ? Colors.tier.galaxy : Colors.text.primary),
+    status: allowCoreMediaFields ? (input.status ?? null) : null,
+    rating: allowCoreMediaFields ? (input.rating ?? null) : null,
     description: input.description,
+    notes: isEntry && trimmedNotes ? trimmedNotes : null,
     tags: '[]',
-    metadata: '{}',
+    metadata: input.metadata ? JSON.stringify(input.metadata) : '{}',
     createdAt: now,
     updatedAt: now,
   };
@@ -316,6 +414,7 @@ export async function getAncestors(nodeId: string): Promise<ParsedNode[]> {
       SELECT
         n.id,
         n.parent_id AS parentId,
+        n.pillar,
         n.title,
         n.node_type AS nodeType,
         n.depth,
@@ -414,20 +513,21 @@ export async function moveNode(
 
   const newDepth = newParent.depth + 1;
   const depthDelta = newDepth - node.depth;
+  const targetPillar = newParent.pillar;
   const now = new Date().toISOString();
 
-  // Execute depth cascade and parent reassignment atomically
+  // Execute depth cascade, pillar propagation, and parent reassignment atomically
   expoDb.withTransactionSync(() => {
     expoDb.runSync(
-      `UPDATE nodes SET parent_id = ?, depth = ?, updated_at = ? WHERE id = ?;`,
-      [newParentId, newDepth, now, nodeId]
+      `UPDATE nodes SET parent_id = ?, depth = ?, pillar = ?, updated_at = ? WHERE id = ?;`,
+      [newParentId, newDepth, targetPillar, now, nodeId]
     );
 
     if (descendantIdList.length > 0) {
       const placeholders = descendantIdList.map(() => '?').join(',');
       expoDb.runSync(
-        `UPDATE nodes SET depth = depth + ?, updated_at = ? WHERE id IN (${placeholders});`,
-        [depthDelta, now, ...descendantIdList]
+        `UPDATE nodes SET depth = depth + ?, pillar = ?, updated_at = ? WHERE id IN (${placeholders});`,
+        [depthDelta, targetPillar, now, ...descendantIdList]
       );
     }
   });
@@ -472,7 +572,7 @@ export async function getMoveTargets(
 
   const buildPathLabel = (folder: FolderRow): string => {
     if (folder.depth === 0 || !folder.parentId) {
-      return 'Root';
+      return folder.title;
     }
     const parts: string[] = [];
     const seen = new Set<string>();
@@ -654,60 +754,70 @@ export async function searchNodes(
 
 // ── Starter Seeding, Stats & Backup Export/Import ──────────────────
 /**
- * Idempotently seeds starter category galaxies and solar systems under the root node.
- * If depth === 1 nodes already exist, returns immediately without modifying data.
+ * Idempotently seeds starter categories for any empty pillars (or a single pillar).
+ * Never modifies a pillar that already has depth === 1 folders.
  */
-export async function seedStarterTemplates(rootId: string): Promise<void> {
-  const root = await getNode(rootId);
-  if (!root || root.depth !== 0) {
-    throw new Error('A valid root node (depth === 0) must be provided for seeding');
-  }
-
-  const existingGalaxies = expoDb.getAllSync<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM nodes WHERE depth = 1;'
-  );
-  if ((existingGalaxies[0]?.count ?? 0) > 0) {
-    return;
-  }
+export async function seedStarterTemplates(
+  targetPillar?: NodePillar
+): Promise<void> {
+  const roots = ensurePillarRootsSync();
+  const pillarsToSeed: readonly NodePillar[] = targetPillar
+    ? [targetPillar]
+    : NODE_PILLARS;
 
   const now = new Date().toISOString();
   expoDb.withTransactionSync(() => {
-    for (const galaxy of STARTER_TEMPLATES) {
-      const galaxyId = Crypto.randomUUID();
-      expoDb.runSync(
-        `INSERT INTO nodes (
-          id, parent_id, title, node_type, depth, icon, color, description, tags, metadata, created_at, updated_at
-        ) VALUES (?, ?, ?, 'folder', 1, ?, ?, ?, '[]', '{}', ?, ?);`,
-        [
-          galaxyId,
-          rootId,
-          galaxy.title,
-          galaxy.icon,
-          galaxy.color,
-          galaxy.description ?? null,
-          now,
-          now,
-        ]
+    for (const pillar of pillarsToSeed) {
+      const existingRows = expoDb.getAllSync<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM nodes WHERE depth = 1 AND pillar = ?;',
+        [pillar]
       );
+      if ((existingRows[0]?.count ?? 0) > 0) {
+        continue;
+      }
 
-      if (galaxy.children && galaxy.children.length > 0) {
-        for (const child of galaxy.children) {
-          const childId = Crypto.randomUUID();
-          expoDb.runSync(
-            `INSERT INTO nodes (
-              id, parent_id, title, node_type, depth, icon, color, description, tags, metadata, created_at, updated_at
-            ) VALUES (?, ?, ?, 'folder', 2, ?, ?, ?, '[]', '{}', ?, ?);`,
-            [
-              childId,
-              galaxyId,
-              child.title,
-              child.icon,
-              child.color,
-              child.description ?? null,
-              now,
-              now,
-            ]
-          );
+      const rootId = roots[pillar].id;
+      const templates = PILLAR_STARTER_TEMPLATES[pillar];
+
+      for (const galaxy of templates) {
+        const galaxyId = Crypto.randomUUID();
+        expoDb.runSync(
+          `INSERT INTO nodes (
+            id, parent_id, pillar, title, node_type, depth, icon, color, description, tags, metadata, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'folder', 1, ?, ?, ?, '[]', '{}', ?, ?);`,
+          [
+            galaxyId,
+            rootId,
+            pillar,
+            galaxy.title,
+            galaxy.icon,
+            galaxy.color,
+            galaxy.description ?? null,
+            now,
+            now,
+          ]
+        );
+
+        if (galaxy.children && galaxy.children.length > 0) {
+          for (const child of galaxy.children) {
+            const childId = Crypto.randomUUID();
+            expoDb.runSync(
+              `INSERT INTO nodes (
+                id, parent_id, pillar, title, node_type, depth, icon, color, description, tags, metadata, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, 'folder', 2, ?, ?, ?, '[]', '{}', ?, ?);`,
+              [
+                childId,
+                galaxyId,
+                pillar,
+                child.title,
+                child.icon,
+                child.color,
+                child.description ?? null,
+                now,
+                now,
+              ]
+            );
+          }
         }
       }
     }
@@ -715,27 +825,32 @@ export async function seedStarterTemplates(rootId: string): Promise<void> {
 }
 
 /**
- * Computes live database statistics across cosmic tiers and node types.
+ * Computes live database statistics scoped cleanly per pillar so extra
+ * depth=0 roots ("Soul", "Gear") never distort Core hierarchy counts.
  */
 export async function getDatabaseStats(): Promise<DatabaseStats> {
   const statsQuery = `
     SELECT
-      COUNT(*) AS total,
-      SUM(CASE WHEN depth = 1 THEN 1 ELSE 0 END) AS galaxies,
-      SUM(CASE WHEN depth = 2 THEN 1 ELSE 0 END) AS solarSystems,
-      SUM(CASE WHEN depth = 3 THEN 1 ELSE 0 END) AS planets,
-      SUM(CASE WHEN depth >= 4 THEN 1 ELSE 0 END) AS moons,
-      SUM(CASE WHEN node_type = 'entry' THEN 1 ELSE 0 END) AS entries
+      SUM(CASE WHEN pillar = 'core' THEN 1 ELSE 0 END) AS total,
+      SUM(CASE WHEN pillar = 'core' AND depth = 1 THEN 1 ELSE 0 END) AS galaxies,
+      SUM(CASE WHEN pillar = 'core' AND depth = 2 THEN 1 ELSE 0 END) AS solarSystems,
+      SUM(CASE WHEN pillar = 'core' AND depth = 3 THEN 1 ELSE 0 END) AS planets,
+      SUM(CASE WHEN pillar = 'core' AND depth >= 4 THEN 1 ELSE 0 END) AS moons,
+      SUM(CASE WHEN pillar = 'core' AND node_type = 'entry' THEN 1 ELSE 0 END) AS entries,
+      SUM(CASE WHEN pillar = 'soul' AND depth > 0 THEN 1 ELSE 0 END) AS soulItems,
+      SUM(CASE WHEN pillar = 'gear' AND depth > 0 THEN 1 ELSE 0 END) AS gearItems
     FROM nodes;
   `;
 
   interface StatsRow {
-    total: number;
+    total: number | null;
     galaxies: number | null;
     solarSystems: number | null;
     planets: number | null;
     moons: number | null;
     entries: number | null;
+    soulItems: number | null;
+    gearItems: number | null;
   }
 
   const rows = expoDb.getAllSync<StatsRow>(statsQuery);
@@ -748,6 +863,8 @@ export async function getDatabaseStats(): Promise<DatabaseStats> {
     planets: row?.planets ?? 0,
     moons: row?.moons ?? 0,
     entries: row?.entries ?? 0,
+    soulItems: row?.soulItems ?? 0,
+    gearItems: row?.gearItems ?? 0,
   };
 }
 
@@ -765,6 +882,7 @@ export async function exportDatabase(): Promise<ExportedDatabase> {
   const rawNodes: Node[] = rows.map(r => ({
     id: r.id,
     parentId: r.parentId,
+    pillar: normalizePillar(r.pillar),
     title: r.title,
     nodeType: r.nodeType,
     depth: r.depth,
@@ -789,24 +907,85 @@ export async function exportDatabase(): Promise<ExportedDatabase> {
 
 /**
  * Replaces the entire database with imported JSON data.
- * Validates version and sorts nodes by depth ASC so parents insert before children.
- * Runs atomically inside a transaction.
+ * Validates unique IDs, numeric depth, parent references, and up to one root per pillar
+ * (requiring a "core" root), defaults missing legacy `pillar` values to "core",
+ * inserts in depth ASC order atomically, and ensures Soul & Gear roots exist.
  */
 export async function importDatabase(data: ExportedDatabase): Promise<void> {
-  if (!data || data.version !== 1 || !Array.isArray(data.nodes)) {
+  if (!data || data.version !== 1 || !Array.isArray(data.nodes) || data.nodes.length === 0) {
     throw new Error('Invalid database backup format or unsupported version');
   }
 
-  // Ensure there is at least a root node (depth 0, parentId null)
-  const hasRoot = data.nodes.some(
-    n => n.depth === 0 && (n.parentId === null || n.parentId === undefined)
-  );
-  if (!hasRoot) {
-    throw new Error('Corrupt backup: missing root "Me" node (depth === 0)');
+  const seenIds = new Set<string>();
+  const rootsByPillar = new Set<NodePillar>();
+  const nodeById = new Map<string, Node & { pillar: NodePillar }>();
+  const normalizedNodes: (Node & { pillar: NodePillar })[] = [];
+
+  for (const node of data.nodes) {
+    if (!node || typeof node.id !== 'string' || !node.id.trim()) {
+      throw new Error('Corrupt backup: node is missing a valid string ID');
+    }
+    if (seenIds.has(node.id)) {
+      throw new Error(`Corrupt backup: duplicate node ID "${node.id}"`);
+    }
+    seenIds.add(node.id);
+
+    if (
+      typeof node.depth !== 'number' ||
+      !Number.isFinite(node.depth) ||
+      !Number.isInteger(node.depth) ||
+      node.depth < 0
+    ) {
+      throw new Error(`Corrupt backup: invalid depth on node "${node.title ?? node.id}"`);
+    }
+
+    const rawPillar = (node as Partial<Node>).pillar;
+    if (
+      rawPillar !== undefined &&
+      rawPillar !== null &&
+      !(NODE_PILLARS as readonly string[]).includes(rawPillar)
+    ) {
+      throw new Error(`Corrupt backup: invalid pillar "${String(rawPillar)}"`);
+    }
+
+    const pillar = normalizePillar(rawPillar);
+    const parentId = node.parentId ?? null;
+
+    if (node.depth === 0) {
+      if (parentId !== null) {
+        throw new Error(`Corrupt backup: root node "${node.title}" cannot have a parentId`);
+      }
+      if (rootsByPillar.has(pillar)) {
+        throw new Error(`Corrupt backup: multiple root nodes found for "${pillar}" pillar`);
+      }
+      rootsByPillar.add(pillar);
+    } else if (!parentId) {
+      throw new Error(`Corrupt backup: non-root node "${node.title}" is missing parentId`);
+    }
+
+    const normalized: Node & { pillar: NodePillar } = {
+      ...node,
+      parentId,
+      pillar,
+    };
+    nodeById.set(normalized.id, normalized);
+    normalizedNodes.push(normalized);
+  }
+
+  if (!rootsByPillar.has('core')) {
+    throw new Error('Corrupt backup: missing root "Me" node (depth === 0, pillar === "core")');
+  }
+
+  for (const node of normalizedNodes) {
+    if (node.depth === 0) continue;
+    const parent = node.parentId ? nodeById.get(node.parentId) : undefined;
+    if (!parent || parent.depth >= node.depth) {
+      throw new Error(`Corrupt backup: invalid parentId reference on "${node.title}"`);
+    }
   }
 
   // Sort by depth ASC so parents insert before children
-  const sortedNodes = [...data.nodes].sort((a, b) => a.depth - b.depth);
+  const sortedNodes = [...normalizedNodes].sort((a, b) => a.depth - b.depth);
 
   expoDb.withTransactionSync(() => {
     // Drop all existing nodes (cascades automatically)
@@ -814,14 +993,15 @@ export async function importDatabase(data: ExportedDatabase): Promise<void> {
 
     const insertSql = `
       INSERT INTO nodes (
-        id, parent_id, title, node_type, depth, icon, color, status, rating, tags, metadata, notes, description, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        id, parent_id, pillar, title, node_type, depth, icon, color, status, rating, tags, metadata, notes, description, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     `;
 
     for (const node of sortedNodes) {
       expoDb.runSync(insertSql, [
         node.id,
-        node.parentId ?? null,
+        node.parentId,
+        node.pillar,
         node.title,
         node.nodeType,
         node.depth,
@@ -838,4 +1018,7 @@ export async function importDatabase(data: ExportedDatabase): Promise<void> {
       ]);
     }
   });
+
+  // Guarantee Soul & Gear roots exist even after importing a legacy Core-only backup
+  ensurePillarRootsSync();
 }
