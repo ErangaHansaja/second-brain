@@ -1,4 +1,5 @@
 import { Colors } from '@/theme/tokens';
+import type { NodePillar } from '@/types';
 
 /**
  * Payload sent from React Native to the offline 3D Cosmos WebGL WebView.
@@ -6,6 +7,7 @@ import { Colors } from '@/theme/tokens';
 export interface CosmosEngineNode {
   id: string;
   parentId: string | null;
+  pillar: NodePillar;
   title: string;
   nodeType: 'folder' | 'entry';
   depth: number;
@@ -16,17 +18,15 @@ export interface CosmosEngineNode {
   metadata?: Record<string, unknown>;
 }
 
-export type CosmosStage = 'core' | 'galaxies' | 'system' | 'cluster';
+export type CosmosStage = 'me' | 'triad' | 'galaxies' | 'system' | 'cluster';
 export type CosmosSpotlightFilter = 'all' | 'active' | 'top';
 
 /**
  * Generates a 100% offline, zero-dependency WebGL 1.0 + 2D overlay engine:
- * - Stage 0 (core): rotating Fibonacci "Me" sphere
- * - Stage 1 (galaxies): spiral particle galaxies
- * - Stage 2 (system): 3D sub-folder star clusters
- * - Stage 3+ (cluster / Observatory): 360° quaternion planetarium sky,
- *   small-folder scenic framing (<= 24 items), optical diffraction star shaders,
- *   trimmed 2D-canvas franchise constellation threads, and zoom-gated labels
+ * - Stage 0 (me): pure golden rotating Fibonacci "Me" sphere
+ * - Stage 1 (triad): 650ms cubic-out split into Brain (gold), Soul (ice-violet), Gear (silver)
+ * - Stage 2+ (galaxies / system / cluster): unified 3D warp-in dives for all 3 pillars,
+ *   pillar-themed 3D clusters, and 360° quaternion planetarium Observatory skies
  */
 export function buildCosmosHtml(): string {
   const voidHex = Colors.bg.void;
@@ -266,6 +266,29 @@ export function buildCosmosHtml(): string {
         [0.941, 0.694, 0.737]
       ];
 
+      var SOUL_CLUSTER_TINTS = [
+        [0.647, 0.706, 0.988], // #A5B4FC luminous ice-violet
+        [0.780, 0.824, 0.996], // #C7D2FE pale periwinkle
+        [0.576, 0.659, 0.980], // #93A8FA deep starlight violet
+        [0.867, 0.839, 0.996]  // #DDD6FE cool lavender mist
+      ];
+
+      var GEAR_CLUSTER_TINTS = [
+        [0.796, 0.835, 0.882], // #CBD5E1 brushed silver
+        [0.886, 0.910, 0.941], // #E2E8F0 crisp platinum
+        [0.945, 0.961, 0.976], // #F1F5F9 machined highlight
+        [0.690, 0.745, 0.816]  // #B0BED0 cool alloy
+      ];
+
+      var SOUL_SKY_TINTS = [
+        [0.647, 0.706, 0.988],
+        [0.780, 0.824, 0.996],
+        [0.902, 0.922, 0.996]
+      ];
+
+      var GEAR_SKY_SILVER = [0.855, 0.890, 0.933]; // #DAE3EE crisp silver-white
+      var GEAR_SKY_AMBER = [0.953, 0.839, 0.620];  // #F3D69E subtle warm amber pinpoint
+
       function clamp(v, min, max) {
         return v < min ? min : v > max ? max : v;
       }
@@ -310,6 +333,12 @@ export function buildCosmosHtml(): string {
 
       function resolveRefinedRgb(node, idx) {
         if (node.depth === 0) return PALETTE.coreWhite;
+        if (node.pillar === 'soul') {
+          return SOUL_CLUSTER_TINTS[idx % SOUL_CLUSTER_TINTS.length];
+        }
+        if (node.pillar === 'gear') {
+          return GEAR_CLUSTER_TINTS[idx % GEAR_CLUSTER_TINTS.length];
+        }
         if (node.depth === 1) {
           return GALAXY_ACCENTS[idx % GALAXY_ACCENTS.length];
         }
@@ -322,14 +351,64 @@ export function buildCosmosHtml(): string {
         return hexToRgb(node.color) || PALETTE.lunarSand;
       }
 
+      function countNonEmptyMetadataKeys(meta) {
+        if (!meta || typeof meta !== 'object') return 0;
+        var keys = Object.keys(meta);
+        var count = 0;
+        for (var i = 0; i < keys.length; i++) {
+          var v = meta[keys[i]];
+          if (v !== null && v !== undefined && String(v).trim().length > 0) {
+            count += 1;
+          }
+        }
+        return count;
+      }
+
       function resolveObservatoryStarStyle(node) {
+        var pillar = node.pillar || 'core';
         if (node.nodeType === 'folder') {
           return {
-            rgb: SKY_COLORS.nebulaFolder,
+            rgb: pillar === 'soul'
+              ? SOUL_CLUSTER_TINTS[0]
+              : pillar === 'gear'
+                ? GEAR_CLUSTER_TINTS[0]
+                : SKY_COLORS.nebulaFolder,
             size: 30.0,
             spike: 0.0,
             baseAlpha: 0.92,
             twinkle: 0.0,
+            corona: 0.0
+          };
+        }
+
+        if (pillar === 'soul') {
+          var sSeed = hashIdToSeed(node.id);
+          var hasKind = Boolean(
+            node.metadata &&
+            typeof node.metadata === 'object' &&
+            (node.metadata.Kind || node.metadata.kind)
+          );
+          var tintIdx = Math.floor(sSeed * SOUL_SKY_TINTS.length) % SOUL_SKY_TINTS.length;
+          return {
+            rgb: SOUL_SKY_TINTS[tintIdx],
+            size: hasKind ? 24.5 + sSeed * 5.5 : 19.5 + sSeed * 5.0,
+            spike: hasKind ? 0.24 : 0.08,
+            baseAlpha: 0.94,
+            twinkle: 0.09,
+            corona: 0.0
+          };
+        }
+
+        if (pillar === 'gear') {
+          var gSeed = hashIdToSeed(node.id);
+          var specCount = countNonEmptyMetadataKeys(node.metadata);
+          var isRichSpec = specCount >= 2;
+          return {
+            rgb: isRichSpec && gSeed > 0.55 ? GEAR_SKY_AMBER : GEAR_SKY_SILVER,
+            size: isRichSpec ? 23.0 + gSeed * 5.0 : 18.5 + gSeed * 4.5,
+            spike: isRichSpec ? 0.22 : 0.08,
+            baseAlpha: 0.94,
+            twinkle: 0.055,
             corona: 0.0
           };
         }
@@ -574,7 +653,7 @@ export function buildCosmosHtml(): string {
         SKY_STAR_FS
       );
 
-      // ── Program 2: Stage 0 Dotted Fibonacci Globe & Inner Swirl ──
+      // ── Program 2: Stage 0/1 Dotted Fibonacci Globe ("Me" -> "Brain") ──
       var globeProg = createProgram(
         'attribute vec3 aPos;\\n' +
         'attribute vec3 aColor;\\n' +
@@ -582,6 +661,8 @@ export function buildCosmosHtml(): string {
         'attribute float aIsSwirl;\\n' +
         'uniform mat4 uMvp;\\n' +
         'uniform mat4 uView;\\n' +
+        'uniform vec3 uOffset;\\n' +
+        'uniform float uScale;\\n' +
         'uniform float uGlobeAngle;\\n' +
         'uniform float uDpr;\\n' +
         'uniform float uMaxPt;\\n' +
@@ -594,15 +675,17 @@ export function buildCosmosHtml(): string {
         '  float ca = cos(ang);\\n' +
         '  float sa = sin(ang);\\n' +
         '  vec3 rotPos = vec3(aPos.x * ca - aPos.z * sa, aPos.y, aPos.x * sa + aPos.z * ca);\\n' +
-        '  vec4 viewPos = uView * vec4(rotPos, 1.0);\\n' +
-        '  vec3 viewCenter = (uView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\\n' +
-        '  float radius = max(length(rotPos), 1.0);\\n' +
+        '  vec3 scaledPos = rotPos * uScale;\\n' +
+        '  vec3 worldPos = uOffset + scaledPos;\\n' +
+        '  vec4 viewPos = uView * vec4(worldPos, 1.0);\\n' +
+        '  vec3 viewCenter = (uView * vec4(uOffset, 1.0)).xyz;\\n' +
+        '  float radius = max(length(scaledPos), 1.0);\\n' +
         '  float facing = clamp(((viewPos.z - viewCenter.z) / radius) * 0.5 + 0.5, 0.0, 1.0);\\n' +
         '  float baseAlpha = aIsSwirl > 0.5 ? mix(0.28, 0.85, facing) : mix(0.14, 0.96, pow(facing, 1.35));\\n' +
         '  vColor = aColor;\\n' +
         '  vAlpha = baseAlpha * uSceneAlpha;\\n' +
-        '  gl_Position = uMvp * vec4(rotPos, 1.0);\\n' +
-        '  float sizeFactor = aSize * mix(0.75, 1.15, facing);\\n' +
+        '  gl_Position = uMvp * vec4(worldPos, 1.0);\\n' +
+        '  float sizeFactor = aSize * mix(0.75, 1.15, facing) * mix(0.86, 1.0, uScale);\\n' +
         '  gl_PointSize = min(uMaxPt, sizeFactor * uDpr);\\n' +
         '}',
         PREC +
@@ -617,16 +700,19 @@ export function buildCosmosHtml(): string {
         '}'
       );
 
-      // ── Program 2b: Stage 0 Companion Particles & Wisp ─────────────
+      // ── Program 2b: Stage 1 Triad Particles (Soul Aura & Gear Core/Verts) ─
       var companionPtProg = createProgram(
-        'attribute vec3 aAnchor;\\n' +
+        'attribute float aBodyId;\\n' + // 0 = Soul, 1 = Gear
         'attribute vec3 aLocal;\\n' +
         'attribute vec3 aColor;\\n' +
         'attribute float aSize;\\n' +
         'attribute float aAlpha;\\n' +
         'attribute float aPhase;\\n' +
-        'attribute float aMode;\\n' + // 0 = static/breathe, 1 = spinY, 2 = wisp-breathe
+        'attribute float aMode;\\n' + // 0 = static/breathe, 1 = spinY, 2 = wisp-breathe, 3 = ring-spin
         'uniform mat4 uMvp;\\n' +
+        'uniform vec3 uSoulPos;\\n' +
+        'uniform vec3 uGearPos;\\n' +
+        'uniform float uBodyScale;\\n' +
         'uniform float uTime;\\n' +
         'uniform float uDpr;\\n' +
         'uniform float uMaxPt;\\n' +
@@ -655,13 +741,14 @@ export function buildCosmosHtml(): string {
         '    float ca3 = cos(ang3); float sa3 = sin(ang3);\\n' +
         '    p = vec3(p.x * ca3 - p.z * sa3, p.y, p.x * sa3 + p.z * ca3);\\n' +
         '  }\\n' +
+        '  vec3 anchor = aBodyId < 0.5 ? uSoulPos : uGearPos;\\n' +
         '  float pulse = 0.86 + 0.14 * sin(uTime * 1.45 + aPhase * 6.2831);\\n' +
         '  vColor = aColor;\\n' +
         '  vAlpha = aAlpha * pulse * uSceneAlpha;\\n' +
         '  vGlow = (aMode >= 1.5 && aMode < 2.5) ? 1.0 : 0.4;\\n' +
-        '  gl_Position = uMvp * vec4(aAnchor + p, 1.0);\\n' +
+        '  gl_Position = uMvp * vec4(anchor + p * uBodyScale, 1.0);\\n' +
         '  float w = max(gl_Position.w, 1.0);\\n' +
-        '  float perspSize = aSize * (290.0 / w);\\n' +
+        '  float perspSize = aSize * mix(0.45, 1.0, uBodyScale) * (310.0 / w);\\n' +
         '  gl_PointSize = clamp(perspSize * uDpr, 1.4 * uDpr, uMaxPt);\\n' +
         '}',
         PREC +
@@ -681,14 +768,17 @@ export function buildCosmosHtml(): string {
         '}'
       );
 
-      // ── Program 2c: Stage 0 Companion 3D Wireframes ────────────────
+      // ── Program 2c: Stage 1 Triad 3D Wireframes (Soul Prism & Gear Octahedron) ─
       var wireProg = createProgram(
-        'attribute vec3 aAnchor;\\n' +
+        'attribute float aBodyId;\\n' +
         'attribute vec3 aLocal;\\n' +
         'attribute vec3 aColor;\\n' +
         'attribute float aAlpha;\\n' +
         'attribute float aSpeed;\\n' +
         'uniform mat4 uMvp;\\n' +
+        'uniform vec3 uSoulPos;\\n' +
+        'uniform vec3 uGearPos;\\n' +
+        'uniform float uBodyScale;\\n' +
         'uniform float uTime;\\n' +
         'uniform float uSceneAlpha;\\n' +
         'varying vec3 vColor;\\n' +
@@ -700,9 +790,10 @@ export function buildCosmosHtml(): string {
         '  float tilt = 0.36;\\n' +
         '  float ct = cos(tilt); float st = sin(tilt);\\n' +
         '  vec3 r2 = vec3(r1.x, r1.y * ct - r1.z * st, r1.y * st + r1.z * ct);\\n' +
+        '  vec3 anchor = aBodyId < 0.5 ? uSoulPos : uGearPos;\\n' +
         '  vColor = aColor;\\n' +
         '  vAlpha = aAlpha * uSceneAlpha;\\n' +
-        '  gl_Position = uMvp * vec4(aAnchor + r2, 1.0);\\n' +
+        '  gl_Position = uMvp * vec4(anchor + r2 * uBodyScale, 1.0);\\n' +
         '}',
         PREC +
         'varying vec3 vColor;\\n' +
@@ -805,6 +896,8 @@ export function buildCosmosHtml(): string {
         aIsSwirl: gl.getAttribLocation(globeProg, 'aIsSwirl'),
         uMvp: gl.getUniformLocation(globeProg, 'uMvp'),
         uView: gl.getUniformLocation(globeProg, 'uView'),
+        uOffset: gl.getUniformLocation(globeProg, 'uOffset'),
+        uScale: gl.getUniformLocation(globeProg, 'uScale'),
         uGlobeAngle: gl.getUniformLocation(globeProg, 'uGlobeAngle'),
         uDpr: gl.getUniformLocation(globeProg, 'uDpr'),
         uMaxPt: gl.getUniformLocation(globeProg, 'uMaxPt'),
@@ -812,7 +905,7 @@ export function buildCosmosHtml(): string {
       };
 
       var companionPtLoc = {
-        aAnchor: gl.getAttribLocation(companionPtProg, 'aAnchor'),
+        aBodyId: gl.getAttribLocation(companionPtProg, 'aBodyId'),
         aLocal: gl.getAttribLocation(companionPtProg, 'aLocal'),
         aColor: gl.getAttribLocation(companionPtProg, 'aColor'),
         aSize: gl.getAttribLocation(companionPtProg, 'aSize'),
@@ -820,6 +913,9 @@ export function buildCosmosHtml(): string {
         aPhase: gl.getAttribLocation(companionPtProg, 'aPhase'),
         aMode: gl.getAttribLocation(companionPtProg, 'aMode'),
         uMvp: gl.getUniformLocation(companionPtProg, 'uMvp'),
+        uSoulPos: gl.getUniformLocation(companionPtProg, 'uSoulPos'),
+        uGearPos: gl.getUniformLocation(companionPtProg, 'uGearPos'),
+        uBodyScale: gl.getUniformLocation(companionPtProg, 'uBodyScale'),
         uTime: gl.getUniformLocation(companionPtProg, 'uTime'),
         uDpr: gl.getUniformLocation(companionPtProg, 'uDpr'),
         uMaxPt: gl.getUniformLocation(companionPtProg, 'uMaxPt'),
@@ -827,12 +923,15 @@ export function buildCosmosHtml(): string {
       };
 
       var wireLoc = {
-        aAnchor: gl.getAttribLocation(wireProg, 'aAnchor'),
+        aBodyId: gl.getAttribLocation(wireProg, 'aBodyId'),
         aLocal: gl.getAttribLocation(wireProg, 'aLocal'),
         aColor: gl.getAttribLocation(wireProg, 'aColor'),
         aAlpha: gl.getAttribLocation(wireProg, 'aAlpha'),
         aSpeed: gl.getAttribLocation(wireProg, 'aSpeed'),
         uMvp: gl.getUniformLocation(wireProg, 'uMvp'),
+        uSoulPos: gl.getUniformLocation(wireProg, 'uSoulPos'),
+        uGearPos: gl.getUniformLocation(wireProg, 'uGearPos'),
+        uBodyScale: gl.getUniformLocation(wireProg, 'uBodyScale'),
         uTime: gl.getUniformLocation(wireProg, 'uTime'),
         uSceneAlpha: gl.getUniformLocation(wireProg, 'uSceneAlpha')
       };
@@ -1199,8 +1298,14 @@ export function buildCosmosHtml(): string {
       var CORE_AMBER = [0.961, 0.651, 0.137]; // #F5A623
       var SOUL_VIOLET = [0.647, 0.706, 0.988]; // #A5B4FC
       var GEAR_SILVER = [0.796, 0.835, 0.882]; // #CBD5E1
-      var SOUL_POS = [-24.32, -60.26, 34.98];
-      var GEAR_POS = [39.10, -60.26, 16.76];
+
+      // Portrait-balanced elevated Triad triangle (clears top HUD & bottom-right controls)
+      var TRIAD_BRAIN_POS = [0, 56, 4];
+      var TRIAD_SOUL_POS = [-40, -20, 8];
+      var TRIAD_GEAR_POS = [40, -20, -6];
+      var TRIAD_BRAIN_SCALE = 0.43; // ~19.8 world radius
+      var TRIAD_SOUL_RADIUS = 16.0;
+      var TRIAD_GEAR_RADIUS = 14.2;
 
       for (var g = 0; g < GLOBE_DOTS; g++) {
         var gy = 1 - (g / (GLOBE_DOTS - 1)) * 2;
@@ -1237,19 +1342,16 @@ export function buildCosmosHtml(): string {
       gl.bindBuffer(gl.ARRAY_BUFFER, globeBuf);
       gl.bufferData(gl.ARRAY_BUFFER, globeData, gl.STATIC_DRAW);
 
-      // ── Static Stage 0 Companion Geometry (Soul Wisp & Gear Octahedron) ─
-      // Companion Points: Soul core glow (1) + Soul wisp cloud (46) + Soul orbital ring (56) + Gear core (1) + Gear vertices (6) = 110
-      var SOUL_WISP_COUNT = 46;
-      var SOUL_RING_COUNT = 56;
+      // ── Static Triad Geometry (Soul Wisp/Prism & Gear Octahedron) ────
+      // Stride: aBodyId(1) + aLocal(3) + aColor(3) + aSize(1) + aAlpha(1) + aPhase(1) + aMode(1) = 11 floats
+      var SOUL_WISP_COUNT = 54;
+      var SOUL_RING_COUNT = 64;
       var COMPANION_PT_COUNT = 1 + SOUL_WISP_COUNT + SOUL_RING_COUNT + 1 + 6;
-      // Stride: aAnchor(3) + aLocal(3) + aColor(3) + aSize(1) + aAlpha(1) + aPhase(1) + aMode(1) = 13 floats
-      var companionPtData = new Float32Array(COMPANION_PT_COUNT * 13);
+      var companionPtData = new Float32Array(COMPANION_PT_COUNT * 11);
       var cpOff = 0;
 
-      function pushCompanionPt(anchor, lx, ly, lz, col, size, alpha, phase, mode) {
-        companionPtData[cpOff++] = anchor[0];
-        companionPtData[cpOff++] = anchor[1];
-        companionPtData[cpOff++] = anchor[2];
+      function pushCompanionPt(bodyId, lx, ly, lz, col, size, alpha, phase, mode) {
+        companionPtData[cpOff++] = bodyId;
         companionPtData[cpOff++] = lx;
         companionPtData[cpOff++] = ly;
         companionPtData[cpOff++] = lz;
@@ -1262,23 +1364,23 @@ export function buildCosmosHtml(): string {
         companionPtData[cpOff++] = mode;
       }
 
-      // Soul luminous core glow
-      pushCompanionPt(SOUL_POS, 0, 0, 0, SOUL_VIOLET, 14.0, 0.82, 0.15, 2.0);
+      // Soul (bodyId = 0.0): luminous core glow
+      pushCompanionPt(0.0, 0, 0, 0, SOUL_VIOLET, 16.5, 0.86, 0.15, 2.0);
 
       // Soul floating particle wisp cloud
       for (var wi = 0; wi < SOUL_WISP_COUNT; wi++) {
         var wy = 1 - (wi / (SOUL_WISP_COUNT - 1)) * 2;
         var wrPlane = Math.sqrt(Math.max(0, 1 - wy * wy));
         var wTheta = goldenAngle * wi;
-        var wRad = 3.2 + rand() * 5.8;
+        var wRad = 4.0 + rand() * 7.6;
         pushCompanionPt(
-          SOUL_POS,
+          0.0,
           Math.cos(wTheta) * wrPlane * wRad,
           wy * wRad * 1.15,
           Math.sin(wTheta) * wrPlane * wRad,
           SOUL_VIOLET,
-          1.6 + rand() * 1.4,
-          0.36 + rand() * 0.42,
+          1.8 + rand() * 1.5,
+          0.38 + rand() * 0.44,
           rand(),
           2.0
         );
@@ -1291,18 +1393,18 @@ export function buildCosmosHtml(): string {
       var cRZ = Math.cos(ringTiltZ), sRZ = Math.sin(ringTiltZ);
       for (var ri = 0; ri < SOUL_RING_COUNT; ri++) {
         var rAng = (ri / SOUL_RING_COUNT) * Math.PI * 2;
-        var rx0 = Math.cos(rAng) * 12.6;
-        var rz0 = Math.sin(rAng) * 12.6;
+        var rx0 = Math.cos(rAng) * 15.6;
+        var rz0 = Math.sin(rAng) * 15.6;
         var ry1 = -rz0 * sRX;
         var rz1 = rz0 * cRX;
         var rx2 = rx0 * cRZ - ry1 * sRZ;
         var ry2 = rx0 * sRZ + ry1 * cRZ;
-        pushCompanionPt(SOUL_POS, rx2, ry2, rz1, SOUL_VIOLET, 1.45, 0.34, ri / SOUL_RING_COUNT, 3.0);
+        pushCompanionPt(0.0, rx2, ry2, rz1, SOUL_VIOLET, 1.55, 0.36, ri / SOUL_RING_COUNT, 3.0);
       }
 
-      // Gear pinpoint core vertex + 6 machined octahedron vertices
-      var OCT_R = 10.2;
-      pushCompanionPt(GEAR_POS, 0, 0, 0, [0.94, 0.96, 0.99], 6.4, 0.94, 0.4, 0.0);
+      // Gear (bodyId = 1.0): pinpoint core + 6 machined octahedron vertices
+      var OCT_R = 13.0;
+      pushCompanionPt(1.0, 0, 0, 0, [0.94, 0.96, 0.99], 7.4, 0.96, 0.4, 0.0);
       var octRawVerts = [
         [OCT_R, 0, 0],
         [-OCT_R, 0, 0],
@@ -1313,25 +1415,23 @@ export function buildCosmosHtml(): string {
       ];
       for (var ov = 0; ov < octRawVerts.length; ov++) {
         var v = octRawVerts[ov];
-        pushCompanionPt(GEAR_POS, v[0], v[1], v[2], GEAR_SILVER, 2.5, 0.78, ov * 0.17, 1.0);
+        pushCompanionPt(1.0, v[0], v[1], v[2], GEAR_SILVER, 2.8, 0.84, ov * 0.17, 1.0);
       }
 
       var companionPtBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, companionPtBuf);
       gl.bufferData(gl.ARRAY_BUFFER, companionPtData, gl.STATIC_DRAW);
 
-      // Companion Wireframes: Soul inner diamond prism (12 edges = 24 verts) + Gear octahedron (12 edges = 24 verts) = 48 verts
-      // Stride: aAnchor(3) + aLocal(3) + aColor(3) + aAlpha(1) + aSpeed(1) = 11 floats
+      // Triad Wireframes: Soul inner diamond prism (12 edges = 24 verts) + Gear octahedron (12 edges = 24 verts) = 48 verts
+      // Stride: aBodyId(1) + aLocal(3) + aColor(3) + aAlpha(1) + aSpeed(1) = 9 floats
       var WIRE_VERT_COUNT = 48;
-      var wireData = new Float32Array(WIRE_VERT_COUNT * 11);
+      var wireData = new Float32Array(WIRE_VERT_COUNT * 9);
       var wOff = 0;
 
-      function pushWireEdge(anchor, a, b, col, alpha, speed) {
+      function pushWireEdge(bodyId, a, b, col, alpha, speed) {
         var pts = [a, b];
         for (var k = 0; k < 2; k++) {
-          wireData[wOff++] = anchor[0];
-          wireData[wOff++] = anchor[1];
-          wireData[wOff++] = anchor[2];
+          wireData[wOff++] = bodyId;
           wireData[wOff++] = pts[k][0];
           wireData[wOff++] = pts[k][1];
           wireData[wOff++] = pts[k][2];
@@ -1343,8 +1443,8 @@ export function buildCosmosHtml(): string {
         }
       }
 
-      var PRISM_W = 5.4;
-      var PRISM_H = 7.8;
+      var PRISM_W = 6.8;
+      var PRISM_H = 9.8;
       var prismVerts = [
         [PRISM_W, 0, 0],
         [-PRISM_W, 0, 0],
@@ -1361,19 +1461,19 @@ export function buildCosmosHtml(): string {
       for (var ep = 0; ep < octEdgePairs.length; ep++) {
         var pair = octEdgePairs[ep];
         pushWireEdge(
-          SOUL_POS,
+          0.0,
           prismVerts[pair[0]],
           prismVerts[pair[1]],
           SOUL_VIOLET,
-          0.36,
+          0.42,
           0.16
         );
         pushWireEdge(
-          GEAR_POS,
+          1.0,
           octRawVerts[pair[0]],
           octRawVerts[pair[1]],
           GEAR_SILVER,
-          0.74,
+          0.78,
           0.24
         );
       }
@@ -1413,10 +1513,21 @@ export function buildCosmosHtml(): string {
       var rawNodesList = [];
       var nodesById = {};
       var childrenByParent = {};
+      var pillarRoots = { core: null, soul: null, gear: null };
       var rootNode = null;
 
-      var activeStage = 'core'; // 'core' | 'galaxies' | 'system' | 'cluster'
+      var activeStage = 'me'; // 'me' | 'triad' | 'galaxies' | 'system' | 'cluster'
       var activeParentId = null;
+      var activePillar = null; // 'core' | 'soul' | 'gear' | null
+
+      var triadSplit = 0; // 0 = pure "Me", 1 = full 3-piece Triad
+      var triadAnim = {
+        active: false,
+        from: 0,
+        to: 0,
+        elapsed: 0,
+        duration: 0.65
+      };
 
       var activeAnchor = null;
       var levelBodies = [];
@@ -1449,17 +1560,19 @@ export function buildCosmosHtml(): string {
       var MAX_DIST = 1600;
       var DEFAULT_YAW = 0.28;
       var DEFAULT_PITCH = 0.42;
+      var TRIAD_YAW = 0.08;
+      var TRIAD_PITCH = 0.14;
 
       var cam = {
-        yaw: DEFAULT_YAW,
-        pitch: DEFAULT_PITCH,
-        dist: 240,
+        yaw: TRIAD_YAW,
+        pitch: TRIAD_PITCH,
+        dist: 248,
         tx: 0,
         ty: 0,
         tz: 0,
-        goalYaw: DEFAULT_YAW,
-        goalPitch: DEFAULT_PITCH,
-        goalDist: 240,
+        goalYaw: TRIAD_YAW,
+        goalPitch: TRIAD_PITCH,
+        goalDist: 248,
         goalTx: 0,
         goalTy: 0,
         goalTz: 0,
@@ -1473,8 +1586,50 @@ export function buildCosmosHtml(): string {
         duration: 0.20,
         direction: 'in',
         targetParentId: null,
+        targetStage: null,
         sceneAlpha: 1
       };
+
+      function getStageDefaultAngles(stage) {
+        if (stage === 'me' || stage === 'triad') {
+          return { yaw: TRIAD_YAW, pitch: TRIAD_PITCH };
+        }
+        return { yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH };
+      }
+
+      function getTriadPositions() {
+        var s = clamp(triadSplit, 0, 1);
+        var floatScale = s * s;
+        var bFx = Math.sin(totalTime * 0.55) * 1.8 * floatScale;
+        var bFy = Math.cos(totalTime * 0.72) * 2.2 * floatScale;
+        var bFz = Math.sin(totalTime * 0.45) * 1.6 * floatScale;
+
+        var sFx = Math.cos(totalTime * 0.50 + 2.1) * 2.0 * floatScale;
+        var sFy = Math.sin(totalTime * 0.68 + 1.0) * 2.4 * floatScale;
+        var sFz = Math.cos(totalTime * 0.48) * 1.8 * floatScale;
+
+        var gFx = Math.sin(totalTime * 0.52 + 4.2) * 1.8 * floatScale;
+        var gFy = Math.cos(totalTime * 0.64 + 2.3) * 2.0 * floatScale;
+        var gFz = Math.sin(totalTime * 0.46 + 1.5) * 1.6 * floatScale;
+
+        return {
+          brain: [
+            TRIAD_BRAIN_POS[0] * s + bFx,
+            TRIAD_BRAIN_POS[1] * s + bFy,
+            TRIAD_BRAIN_POS[2] * s + bFz
+          ],
+          soul: [
+            TRIAD_SOUL_POS[0] * s + sFx,
+            TRIAD_SOUL_POS[1] * s + sFy,
+            TRIAD_SOUL_POS[2] * s + sFz
+          ],
+          gear: [
+            TRIAD_GEAR_POS[0] * s + gFx,
+            TRIAD_GEAR_POS[1] * s + gFy,
+            TRIAD_GEAR_POS[2] * s + gFz
+          ]
+        };
+      }
 
       function getPortraitFactor() {
         return Math.max(1.0, (height / Math.max(width, 1)) * 0.62);
@@ -1485,19 +1640,36 @@ export function buildCosmosHtml(): string {
         MAX_DIST = Math.max(1200, baseFitDist * 2.15);
       }
 
-      function resolveStageForParent(parentId) {
-        if (!parentId) return 'core';
+      function resolveStageForParent(parentId, explicitStage) {
+        if (!parentId) {
+          return explicitStage === 'triad' ? 'triad' : 'me';
+        }
         var p = nodesById[parentId];
-        if (!p || p.depth === 0) return 'galaxies';
-        if (p.depth === 1) {
-          var ch = childrenByParent[parentId] || [];
-          var hasSubfolders = false;
-          for (var i = 0; i < ch.length; i++) {
-            if (ch[i].nodeType === 'folder') {
-              hasSubfolders = true;
-              break;
-            }
+        if (!p) {
+          return explicitStage === 'triad' ? 'triad' : 'me';
+        }
+        var pillar = p.pillar || 'core';
+        var ch = childrenByParent[parentId] || [];
+        var hasSubfolders = false;
+        for (var i = 0; i < ch.length; i++) {
+          if (ch[i].nodeType === 'folder') {
+            hasSubfolders = true;
+            break;
           }
+        }
+
+        if (pillar === 'soul' || pillar === 'gear') {
+          if (p.depth === 0) {
+            if (ch.length > 0 && !hasSubfolders) {
+              return 'cluster';
+            }
+            return 'system';
+          }
+          return 'cluster';
+        }
+
+        if (p.depth === 0) return 'galaxies';
+        if (p.depth === 1) {
           if (ch.length > 0 && !hasSubfolders) {
             return 'cluster';
           }
@@ -1698,8 +1870,11 @@ export function buildCosmosHtml(): string {
 
       function computeStageDefaultDist() {
         var portraitFactor = getPortraitFactor();
-        if (activeStage === 'core') {
+        if (activeStage === 'me') {
           return 248 * portraitFactor;
+        }
+        if (activeStage === 'triad') {
+          return 298 * portraitFactor;
         }
         if (activeStage === 'galaxies') {
           return 500 * portraitFactor;
@@ -2001,8 +2176,8 @@ export function buildCosmosHtml(): string {
         }
       }
 
-      function applyActiveLevel(targetParentId, notifyRN, isDataRefresh) {
-        var nextStage = resolveStageForParent(targetParentId);
+      function applyActiveLevel(targetParentId, notifyRN, isDataRefresh, explicitStage) {
+        var nextStage = resolveStageForParent(targetParentId, explicitStage);
         var sameObservatoryLevel = Boolean(
           isDataRefresh &&
           targetParentId !== null &&
@@ -2013,6 +2188,19 @@ export function buildCosmosHtml(): string {
 
         activeParentId = targetParentId;
         activeStage = nextStage;
+        var activeNode = targetParentId ? nodesById[targetParentId] : null;
+        activePillar = activeNode ? (activeNode.pillar || 'core') : null;
+
+        if (!isDataRefresh) {
+          if (activeStage === 'me') {
+            triadSplit = 0;
+            triadAnim.active = false;
+          } else if (activeStage === 'triad') {
+            triadSplit = 1;
+            triadAnim.active = false;
+          }
+        }
+
         if (!sameObservatoryLevel) {
           selectedEntryId = null;
           skyFilter = 'all';
@@ -2024,7 +2212,7 @@ export function buildCosmosHtml(): string {
         skyConstellations = [];
         galaxyPointCount = 0;
 
-        if (activeStage !== 'cluster' && activeStage !== 'core' && overlayCtx) {
+        if (activeStage === 'galaxies' && overlayCtx) {
           overlayCtx.clearRect(0, 0, width, height);
         }
 
@@ -2033,12 +2221,17 @@ export function buildCosmosHtml(): string {
           updateZoomBounds();
           emitZoomStateIfNeeded(true);
           if (notifyRN) {
-            postToRN({ type: 'LEVEL_CHANGED', stage: 'core', activeParentId: null });
+            postToRN({
+              type: 'LEVEL_CHANGED',
+              stage: activeStage === 'triad' ? 'triad' : 'me',
+              activeParentId: null,
+              activePillar: null
+            });
           }
           return;
         }
 
-        if (activeStage === 'core') {
+        if (activeStage === 'me' || activeStage === 'triad') {
           activeAnchor = {
             data: rootNode,
             wx: 0,
@@ -2049,7 +2242,7 @@ export function buildCosmosHtml(): string {
             focusAlpha: 1
           };
         } else if (activeStage === 'galaxies') {
-          var galaxies = childrenByParent[rootNode.id] || [];
+          var galaxies = childrenByParent[activeParentId || rootNode.id] || [];
           var gCount = galaxies.length;
           var gPts = computeSpacedPortraitPositions(galaxies, 78, 125, 60, 62);
 
@@ -2092,7 +2285,7 @@ export function buildCosmosHtml(): string {
               wy: sPos.y,
               wz: sPos.z,
               radius: 12 + massBoost * 0.55,
-              hitRadius: 38,
+              hitRadius: 42,
               rgb: resolveRefinedRgb(starNode, sIdx),
               focusAlpha: 1,
               isStar: true,
@@ -2114,19 +2307,92 @@ export function buildCosmosHtml(): string {
           postToRN({
             type: 'LEVEL_CHANGED',
             stage: activeStage,
-            activeParentId: activeParentId
+            activeParentId: activeParentId,
+            activePillar: activePillar
           });
         }
       }
 
       var zoomCooldownUntil = 0;
+      var pinchTransitionLocked = false;
 
       function markZoomCooldown() {
         zoomCooldownUntil = performance.now() + 750;
       }
 
-      function startDiveTransition(targetParentId, focusX, focusY, focusZ) {
+      function startTriadSplit(fromPinch) {
         if (transition.mode !== 'idle') return;
+        if (activeStage === 'triad' && !triadAnim.active) return;
+        if (fromPinch) pinchTransitionLocked = true;
+        selectedEntryId = null;
+        markZoomCooldown();
+        activeStage = 'triad';
+        activeParentId = null;
+        activePillar = null;
+        triadAnim.active = true;
+        triadAnim.from = triadSplit;
+        triadAnim.to = 1;
+        triadAnim.elapsed = 0;
+        triadAnim.duration = 0.65;
+
+        baseFitDist = computeStageDefaultDist();
+        updateZoomBounds();
+        var ang = getStageDefaultAngles('triad');
+        cam.goalYaw = ang.yaw;
+        cam.goalPitch = ang.pitch;
+        cam.goalDist = baseFitDist;
+        cam.goalTx = 0;
+        cam.goalTy = 0;
+        cam.goalTz = 0;
+        cam.velYaw = 0;
+        cam.velPitch = 0;
+
+        postToRN({
+          type: 'LEVEL_CHANGED',
+          stage: 'triad',
+          activeParentId: null,
+          activePillar: null
+        });
+      }
+
+      function startTriadMerge(fromPinch) {
+        if (transition.mode !== 'idle') return;
+        if (activeStage === 'me' && !triadAnim.active) return;
+        if (fromPinch) pinchTransitionLocked = true;
+        selectedEntryId = null;
+        markZoomCooldown();
+        activeStage = 'me';
+        activeParentId = null;
+        activePillar = null;
+        triadAnim.active = true;
+        triadAnim.from = triadSplit;
+        triadAnim.to = 0;
+        triadAnim.elapsed = 0;
+        triadAnim.duration = 0.65;
+
+        baseFitDist = computeStageDefaultDist();
+        updateZoomBounds();
+        var ang = getStageDefaultAngles('me');
+        cam.goalYaw = ang.yaw;
+        cam.goalPitch = ang.pitch;
+        cam.goalDist = baseFitDist;
+        cam.goalTx = 0;
+        cam.goalTy = 0;
+        cam.goalTz = 0;
+        cam.velYaw = 0;
+        cam.velPitch = 0;
+
+        postToRN({
+          type: 'LEVEL_CHANGED',
+          stage: 'me',
+          activeParentId: null,
+          activePillar: null
+        });
+      }
+
+      function startDiveTransition(targetParentId, focusX, focusY, focusZ, fromPinch) {
+        if (transition.mode !== 'idle' || triadAnim.active) return;
+        if (fromPinch) pinchTransitionLocked = true;
         selectedEntryId = null;
         markZoomCooldown();
         transition.mode = 'outro';
@@ -2134,6 +2400,7 @@ export function buildCosmosHtml(): string {
         transition.duration = 0.20;
         transition.direction = 'in';
         transition.targetParentId = targetParentId;
+        transition.targetStage = null;
 
         if (activeStage !== 'cluster') {
           cam.goalTx = focusX;
@@ -2149,8 +2416,9 @@ export function buildCosmosHtml(): string {
         }
       }
 
-      function startWarpOutTransition(targetParentId) {
-        if (transition.mode !== 'idle') return;
+      function startWarpOutTransition(targetParentId, targetStage, fromPinch) {
+        if (transition.mode !== 'idle' || triadAnim.active) return;
+        if (fromPinch) pinchTransitionLocked = true;
         selectedEntryId = null;
         markZoomCooldown();
         transition.mode = 'outro';
@@ -2158,6 +2426,7 @@ export function buildCosmosHtml(): string {
         transition.duration = 0.20;
         transition.direction = 'out';
         transition.targetParentId = targetParentId;
+        transition.targetStage = targetStage || null;
 
         if (activeStage !== 'cluster') {
           cam.goalTx = 0;
@@ -2173,12 +2442,38 @@ export function buildCosmosHtml(): string {
         }
       }
 
-      function getParentUpId() {
+      function getParentUpTarget() {
+        if (activeStage === 'me') return null;
+        if (activeStage === 'triad') return { stage: 'me', parentId: null };
         var curParent = activeParentId ? nodesById[activeParentId] : null;
-        if (activeStage === 'galaxies') return null;
-        return curParent && curParent.parentId
-          ? curParent.parentId
-          : (rootNode ? rootNode.id : null);
+        if (!curParent || curParent.depth === 0 || !curParent.parentId) {
+          return { stage: 'triad', parentId: null };
+        }
+        return { stage: null, parentId: curParent.parentId };
+      }
+
+      function findTriadPillarNearestPoint(refX, refY, maxDist) {
+        var pos = getTriadPositions();
+        var items = [
+          { pillar: 'core', pos: pos.brain },
+          { pillar: 'soul', pos: pos.soul },
+          { pillar: 'gear', pos: pos.gear }
+        ];
+        var best = null;
+        var bestDist = maxDist !== undefined ? maxDist : Infinity;
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          var root = pillarRoots[it.pillar];
+          if (!root) continue;
+          var proj = projectWorldPoint(it.pos[0], it.pos[1], it.pos[2]);
+          if (!proj) continue;
+          var d = Math.hypot(refX - proj.sx, refY - proj.sy);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { pillar: it.pillar, root: root, pos: it.pos, proj: proj };
+          }
+        }
+        return best;
       }
 
       function findFolderNearestScreenCenter(allowFallback) {
@@ -2211,29 +2506,54 @@ export function buildCosmosHtml(): string {
       }
 
       function checkZoomThresholds() {
-        if (transition.mode !== 'idle') return;
+        if (transition.mode !== 'idle' || triadAnim.active || pinchTransitionLocked) return;
         if (performance.now() < zoomCooldownUntil) return;
         if (activeStage === 'cluster') return;
+
+        var isPinching = gesture.mode === 'pinch';
+
+        if (activeStage === 'me') {
+          if (cam.dist < baseFitDist * 0.80) {
+            startTriadSplit(isPinching);
+          }
+          return;
+        }
+
+        if (activeStage === 'triad') {
+          if (cam.dist > baseFitDist * 1.28) {
+            startTriadMerge(isPinching);
+            return;
+          }
+          if (cam.dist < baseFitDist * 0.68) {
+            var nearestTriad = findTriadPillarNearestPoint(width * 0.5, height * 0.5);
+            if (nearestTriad) {
+              startDiveTransition(
+                nearestTriad.root.id,
+                nearestTriad.pos[0],
+                nearestTriad.pos[1],
+                nearestTriad.pos[2],
+                isPinching
+              );
+            }
+          }
+          return;
+        }
 
         var diveThreshold = baseFitDist * 0.56;
         var exitThreshold = baseFitDist * 1.48;
 
-        if (activeStage !== 'core' && cam.dist > exitThreshold) {
+        if (cam.dist > exitThreshold) {
           if (selectedEntryId) {
             clearSelection(true);
           }
-          startWarpOutTransition(getParentUpId());
+          var up = getParentUpTarget();
+          if (up) {
+            startWarpOutTransition(up.parentId, up.stage, isPinching);
+          }
           return;
         }
 
         if (!selectedEntryId && cam.dist < diveThreshold) {
-          if (activeStage === 'core') {
-            if (rootNode) {
-              startDiveTransition(rootNode.id, 0, 0, 0);
-            }
-            return;
-          }
-
           var allowFallback = activeStage === 'galaxies' || activeStage === 'system';
           var targetFolder = findFolderNearestScreenCenter(allowFallback);
           if (targetFolder) {
@@ -2241,53 +2561,54 @@ export function buildCosmosHtml(): string {
               targetFolder.data.id,
               targetFolder.wx,
               targetFolder.wy,
-              targetFolder.wz
+              targetFolder.wz,
+              isPinching
             );
           }
         }
       }
 
       var hasInitialData = false;
-      var stage0Meta = { soulCount: 0, gearCount: 0 };
 
-      function setUniverseNodes(rawNodes, meta) {
+      function setUniverseNodes(rawNodes) {
         nodesById = {};
         childrenByParent = {};
+        pillarRoots = { core: null, soul: null, gear: null };
         rootNode = null;
-        if (meta && typeof meta === 'object') {
-          stage0Meta = {
-            soulCount: Number(meta.soulCount) || 0,
-            gearCount: Number(meta.gearCount) || 0
-          };
-        }
         rawNodesList = Array.isArray(rawNodes) ? rawNodes : [];
 
         for (var i = 0; i < rawNodesList.length; i++) {
           var n = rawNodesList[i];
+          var pKey = n.pillar === 'soul' || n.pillar === 'gear' ? n.pillar : 'core';
+          n.pillar = pKey;
           nodesById[n.id] = n;
           if (n.depth === 0 || !n.parentId) {
-            if (!rootNode) rootNode = n;
+            if (!pillarRoots[pKey]) pillarRoots[pKey] = n;
           } else {
             if (!childrenByParent[n.parentId]) childrenByParent[n.parentId] = [];
             childrenByParent[n.parentId].push(n);
           }
         }
-        if (!rootNode && rawNodesList.length > 0) {
-          rootNode = rawNodesList[0];
-        }
+        rootNode = pillarRoots.core || pillarRoots.soul || pillarRoots.gear || rawNodesList[0] || null;
 
         if (activeParentId && !nodesById[activeParentId]) {
           activeParentId = null;
+          if (activeStage !== 'me') {
+            activeStage = 'triad';
+            triadSplit = 1;
+            triadAnim.active = false;
+          }
         }
 
         var prevFit = baseFitDist;
-        applyActiveLevel(activeParentId, true, true);
-        if (!hasInitialData && rawNodesList.length > 0 && activeStage === 'core') {
+        var keepExplicitStage = activeParentId === null ? activeStage : null;
+        applyActiveLevel(activeParentId, true, true, keepExplicitStage);
+        if (!hasInitialData && rawNodesList.length > 0 && (activeStage === 'me' || activeStage === 'triad')) {
           hasInitialData = true;
           cam.dist = baseFitDist;
           cam.goalDist = baseFitDist;
           syncCameraMatrices();
-        } else if (activeStage !== 'cluster' && (Math.abs(cam.goalDist - prevFit) < 2 || cam.dist === prevFit)) {
+        } else if (activeStage !== 'cluster' && !triadAnim.active && (Math.abs(cam.goalDist - prevFit) < 2 || cam.dist === prevFit)) {
           cam.dist = baseFitDist;
           cam.goalDist = baseFitDist;
           syncCameraMatrices();
@@ -2336,8 +2657,9 @@ export function buildCosmosHtml(): string {
           }
           return;
         }
-        cam.goalYaw = DEFAULT_YAW;
-        cam.goalPitch = DEFAULT_PITCH;
+        var ang = getStageDefaultAngles(activeStage);
+        cam.goalYaw = ang.yaw;
+        cam.goalPitch = ang.pitch;
         cam.goalDist = baseFitDist;
         cam.goalTx = 0;
         cam.goalTy = 0;
@@ -2374,57 +2696,76 @@ export function buildCosmosHtml(): string {
         return Math.sqrt(dx * dx + dy * dy);
       }
 
-      function isStage0CompanionHit(sx, sy, worldPos) {
-        var p = projectWorldPoint(worldPos[0], worldPos[1], worldPos[2]);
-        if (!p) return false;
-        if (Math.hypot(sx - p.sx, sy - p.sy) <= 44) {
-          return true;
-        }
-        var fovRad = (46 * Math.PI) / 180;
-        var projScaleY = 1.0 / Math.tan(fovRad * 0.5);
-        var compR = (13 * projScaleY / Math.max(1, p.w)) * (height * 0.5);
-        var labelCenterY = p.sy + compR + 14;
-        return Math.abs(sx - p.sx) <= 44 && Math.abs(sy - labelCenterY) <= 22;
-      }
-
       function isStage0CoreHit(sx, sy) {
         var pCore = projectWorldPoint(0, 0, 0);
         if (!pCore) return false;
         var fovRad = (46 * Math.PI) / 180;
         var projScaleY = 1.0 / Math.tan(fovRad * 0.5);
         var meScreenRadius = (GLOBE_RADIUS * projScaleY / Math.max(1, pCore.w)) * (height * 0.5);
-        var hitRadius = Math.max(meScreenRadius * 1.15, 85);
+        var hitRadius = Math.max(meScreenRadius * 1.25, 95);
         if (Math.hypot(sx - pCore.sx, sy - pCore.sy) <= hitRadius) {
           return true;
         }
         var labelCenterY = pCore.sy + meScreenRadius + 15;
-        return Math.abs(sx - pCore.sx) <= 56 && Math.abs(sy - labelCenterY) <= 24;
+        return Math.abs(sx - pCore.sx) <= 60 && Math.abs(sy - labelCenterY) <= 26;
       }
 
-      function getStage0TapTarget(sx, sy) {
+      function getTriadTapTarget(sx, sy) {
         syncCameraMatrices();
-        if (isStage0CompanionHit(sx, sy, SOUL_POS)) return 'soul';
-        if (isStage0CompanionHit(sx, sy, GEAR_POS)) return 'gear';
-        if (isStage0CoreHit(sx, sy)) return 'core';
-        return null;
+        var pos = getTriadPositions();
+        var fovRad = (46 * Math.PI) / 180;
+        var projScaleY = 1.0 / Math.tan(fovRad * 0.5);
+        var candidates = [
+          { pillar: 'core', pos: pos.brain, worldR: GLOBE_RADIUS * TRIAD_BRAIN_SCALE },
+          { pillar: 'soul', pos: pos.soul, worldR: TRIAD_SOUL_RADIUS },
+          { pillar: 'gear', pos: pos.gear, worldR: TRIAD_GEAR_RADIUS }
+        ];
+        var best = null;
+        var bestScore = Infinity;
+
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i];
+          var p = projectWorldPoint(c.pos[0], c.pos[1], c.pos[2]);
+          if (!p) continue;
+          var screenR = (c.worldR * projScaleY / Math.max(1, p.w)) * (height * 0.5);
+          var hitR = Math.max(screenR * 1.35, 52);
+          var dBody = Math.hypot(sx - p.sx, sy - p.sy);
+          var labelCenterY = p.sy + screenR + 15;
+          var hitsLabel = Math.abs(sx - p.sx) <= 56 && Math.abs(sy - labelCenterY) <= 24;
+          if (dBody <= hitR || hitsLabel) {
+            var score = (dBody <= hitR ? dBody : Math.hypot(sx - p.sx, sy - labelCenterY)) + p.ndcZ * 4;
+            if (score < bestScore) {
+              bestScore = score;
+              best = { pillar: c.pillar, pos: c.pos };
+            }
+          }
+        }
+        return best;
       }
 
       function handleTapAt(sx, sy) {
-        if (transition.mode !== 'idle') return;
+        if (transition.mode !== 'idle' || triadAnim.active) return;
 
-        if (activeStage === 'core') {
-          var target = getStage0TapTarget(sx, sy);
-          if (target === 'soul') {
-            postToRN({ type: 'OPEN_PILLAR', pillar: 'soul' });
-          } else if (target === 'gear') {
-            postToRN({ type: 'OPEN_PILLAR', pillar: 'gear' });
-          } else if (target === 'core') {
-            var targetRootId =
-              (activeAnchor && activeAnchor.data && activeAnchor.data.id) ||
-              (rootNode && rootNode.id) ||
-              null;
-            if (targetRootId) {
-              startDiveTransition(targetRootId, 0, 0, 0);
+        if (activeStage === 'me') {
+          syncCameraMatrices();
+          if (isStage0CoreHit(sx, sy)) {
+            startTriadSplit(false);
+          }
+          return;
+        }
+
+        if (activeStage === 'triad') {
+          var hit = getTriadTapTarget(sx, sy);
+          if (hit) {
+            var targetRoot = pillarRoots[hit.pillar];
+            if (targetRoot) {
+              startDiveTransition(
+                targetRoot.id,
+                hit.pos[0],
+                hit.pos[1],
+                hit.pos[2],
+                false
+              );
             }
           }
           return;
@@ -2456,7 +2797,7 @@ export function buildCosmosHtml(): string {
 
           if (bestStar) {
             if (bestStar.data.nodeType === 'folder') {
-              startDiveTransition(bestStar.data.id, bestStar.wx, bestStar.wy, bestStar.wz);
+              startDiveTransition(bestStar.data.id, bestStar.wx, bestStar.wy, bestStar.wz, false);
             } else {
               focusStar(bestStar);
             }
@@ -2468,7 +2809,7 @@ export function buildCosmosHtml(): string {
           return;
         }
 
-        // Stages 1 & 2
+        // Stages 2 & 3 (galaxies / system)
         var bestBody = null;
         var bestScore = Infinity;
 
@@ -2489,7 +2830,7 @@ export function buildCosmosHtml(): string {
 
         if (bestBody) {
           if (bestBody.data.nodeType === 'folder') {
-            startDiveTransition(bestBody.data.id, bestBody.wx, bestBody.wy, bestBody.wz);
+            startDiveTransition(bestBody.data.id, bestBody.wx, bestBody.wy, bestBody.wz, false);
           } else {
             focusEntry(bestBody);
           }
@@ -2578,7 +2919,8 @@ export function buildCosmosHtml(): string {
           var ratio = gesture.pinchDist / nd;
           gesture.pinchDist = nd;
 
-          if (transition.mode !== 'idle') {
+          // Pinch-overshoot guard: block pinch zoom/transitions until animation completes & fingers lift
+          if (transition.mode !== 'idle' || triadAnim.active || pinchTransitionLocked) {
             return;
           }
 
@@ -2600,7 +2942,10 @@ export function buildCosmosHtml(): string {
                   if (selectedEntryId) {
                     clearSelection(true);
                   }
-                  startWarpOutTransition(getParentUpId());
+                  var upSky = getParentUpTarget();
+                  if (upSky) {
+                    startWarpOutTransition(upSky.parentId, upSky.stage, true);
+                  }
                 }
               }
             }
@@ -2611,7 +2956,18 @@ export function buildCosmosHtml(): string {
           cam.goalDist = nextDist;
           cam.dist = nextDist;
 
-          if (pinchDelta > 0 && (activeStage === 'galaxies' || activeStage === 'system')) {
+          if (pinchDelta > 0 && activeStage === 'triad') {
+            var tMid0 = getTouchCanvasPos(e.touches[0]);
+            var tMid1 = getTouchCanvasPos(e.touches[1]);
+            var tMidX = (tMid0.x + tMid1.x) * 0.5;
+            var tMidY = (tMid0.y + tMid1.y) * 0.5;
+            var steerPillar = findTriadPillarNearestPoint(tMidX, tMidY, 175);
+            if (steerPillar) {
+              cam.goalTx = lerp(cam.goalTx, steerPillar.pos[0], 0.08);
+              cam.goalTy = lerp(cam.goalTy, steerPillar.pos[1], 0.08);
+              cam.goalTz = lerp(cam.goalTz, steerPillar.pos[2], 0.08);
+            }
+          } else if (pinchDelta > 0 && (activeStage === 'galaxies' || activeStage === 'system')) {
             var mid0 = getTouchCanvasPos(e.touches[0]);
             var mid1 = getTouchCanvasPos(e.touches[1]);
             var midX = (mid0.x + mid1.x) * 0.5;
@@ -2640,6 +2996,9 @@ export function buildCosmosHtml(): string {
 
       canvas.addEventListener('touchend', function (e) {
         e.preventDefault();
+        if (e.touches.length < 2) {
+          pinchTransitionLocked = false;
+        }
         if (e.touches.length === 1) {
           var remPos = getTouchCanvasPos(e.touches[0]);
           gesture.mode = 'orbit';
@@ -2665,10 +3024,10 @@ export function buildCosmosHtml(): string {
           }
 
           var elapsed = performance.now() - gesture.startTime;
-          var isCoreStage = activeStage === 'core';
-          var tapMove = isCoreStage ? gesture.maxOffset : gesture.movedDist;
-          var maxTapMove = isCoreStage ? 14 : 10;
-          var maxTapMs = isCoreStage ? 400 : 320;
+          var isEntryStage = activeStage === 'me' || activeStage === 'triad';
+          var tapMove = isEntryStage ? gesture.maxOffset : gesture.movedDist;
+          var maxTapMove = isEntryStage ? 14 : 10;
+          var maxTapMs = isEntryStage ? 400 : 320;
 
           if (!gesture.hadMulti && tapMove < maxTapMove && elapsed < maxTapMs) {
             var now = performance.now();
@@ -2676,14 +3035,11 @@ export function buildCosmosHtml(): string {
             var ty = gesture.startY;
             var dTapDist = Math.hypot(tx - lastTapX, ty - lastTapY);
 
-            if (isCoreStage && getStage0TapTarget(tx, ty) !== null) {
-              if (pendingTapTimer) {
-                clearTimeout(pendingTapTimer);
-                pendingTapTimer = null;
-              }
-              lastTapTime = 0;
-              handleTapAt(tx, ty);
-            } else if (activeStage === 'cluster') {
+            var immediateHit =
+              (activeStage === 'me' && (syncCameraMatrices(), isStage0CoreHit(tx, ty))) ||
+              (activeStage === 'triad' && getTriadTapTarget(tx, ty) !== null);
+
+            if (immediateHit || activeStage === 'cluster') {
               if (pendingTapTimer) {
                 clearTimeout(pendingTapTimer);
                 pendingTapTimer = null;
@@ -2715,6 +3071,7 @@ export function buildCosmosHtml(): string {
 
       canvas.addEventListener('touchcancel', function () {
         isTouching = false;
+        pinchTransitionLocked = false;
         gesture.mode = 'none';
         cam.velYaw = 0;
         cam.velPitch = 0;
@@ -2756,7 +3113,7 @@ export function buildCosmosHtml(): string {
         if (!msg || !msg.type) return;
 
         if (msg.type === 'SET_DATA') {
-          setUniverseNodes(msg.nodes || [], msg.meta);
+          setUniverseNodes(msg.nodes || []);
         } else if (msg.type === 'SET_FILTER') {
           var nextFilter = msg.filter === 'active' || msg.filter === 'top' ? msg.filter : 'all';
           skyFilter = nextFilter;
@@ -2767,7 +3124,7 @@ export function buildCosmosHtml(): string {
             }
           }
         } else if (msg.type === 'ZOOM_IN') {
-          if (transition.mode === 'idle') {
+          if (transition.mode === 'idle' && !triadAnim.active) {
             if (activeStage === 'cluster') {
               skyGoalFov = clamp(skyGoalFov / 1.32, SKY_FOV_MIN, SKY_FOV_WIDE);
             } else {
@@ -2775,13 +3132,16 @@ export function buildCosmosHtml(): string {
             }
           }
         } else if (msg.type === 'ZOOM_OUT') {
-          if (transition.mode === 'idle') {
+          if (transition.mode === 'idle' && !triadAnim.active) {
             if (activeStage === 'cluster') {
               if (skyGoalFov >= SKY_FOV_WIDE - 0.5) {
                 if (selectedEntryId) {
                   clearSelection(true);
                 }
-                startWarpOutTransition(getParentUpId());
+                var upBtn = getParentUpTarget();
+                if (upBtn) {
+                  startWarpOutTransition(upBtn.parentId, upBtn.stage, false);
+                }
               } else {
                 skyGoalFov = clamp(skyGoalFov * 1.32, SKY_FOV_MIN, SKY_FOV_WIDE);
               }
@@ -2795,20 +3155,42 @@ export function buildCosmosHtml(): string {
           clearSelection(false);
         } else if (msg.type === 'NAVIGATE_TO_LEVEL') {
           var targetId = msg.parentId || null;
-          if (targetId === activeParentId && transition.mode === 'idle') return;
-          var targetStage = resolveStageForParent(targetId);
-          var curDepth = activeStage === 'core' ? 0 : activeStage === 'galaxies' ? 1 : activeStage === 'system' ? 2 : 3;
-          var nextDepth = targetStage === 'core' ? 0 : targetStage === 'galaxies' ? 1 : targetStage === 'system' ? 2 : 3;
-          if (transition.mode !== 'idle') {
+          var explicitStage = msg.stage === 'triad' ? 'triad' : msg.stage === 'me' ? 'me' : null;
+          var targetStage = resolveStageForParent(targetId, explicitStage);
+          if (
+            targetId === activeParentId &&
+            targetStage === activeStage &&
+            transition.mode === 'idle' &&
+            !triadAnim.active
+          ) {
+            return;
+          }
+
+          if (transition.mode === 'idle') {
+            if (activeStage === 'me' && targetStage === 'triad' && !targetId) {
+              startTriadSplit(false);
+              return;
+            }
+            if (activeStage === 'triad' && targetStage === 'me' && !targetId) {
+              startTriadMerge(false);
+              return;
+            }
+          }
+
+          var stageRank = { me: 0, triad: 1, galaxies: 2, system: 3, cluster: 4 };
+          var curRank = stageRank[activeStage] !== undefined ? stageRank[activeStage] : 0;
+          var nextRank = stageRank[targetStage] !== undefined ? stageRank[targetStage] : 0;
+          if (transition.mode !== 'idle' || triadAnim.active) {
             transition.mode = 'idle';
             transition.sceneAlpha = 1;
+            triadAnim.active = false;
             markZoomCooldown();
-            applyActiveLevel(targetId, true);
+            applyActiveLevel(targetId, true, false, explicitStage);
             resetCamera(true);
-          } else if (nextDepth < curDepth) {
-            startWarpOutTransition(targetId);
+          } else if (nextRank < curRank) {
+            startWarpOutTransition(targetId, explicitStage, false);
           } else {
-            startDiveTransition(targetId, 0, 0, 0);
+            startDiveTransition(targetId, 0, 0, 0, false);
           }
         } else if (msg.type === 'SET_ACTIVE') {
           var nextActive = Boolean(msg.active);
@@ -2836,25 +3218,37 @@ export function buildCosmosHtml(): string {
         var dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
         lastFrameTime = now;
 
-        // 1. Warp Transition Choreography
+        // 1. Warp Transition & Triad Split/Merge Choreography
+        if (triadAnim.active) {
+          triadAnim.elapsed += dt;
+          var tSp = clamp(triadAnim.elapsed / triadAnim.duration, 0, 1);
+          triadSplit = lerp(triadAnim.from, triadAnim.to, easeOutCubic(tSp));
+          if (tSp >= 1) {
+            triadSplit = triadAnim.to;
+            triadAnim.active = false;
+            markZoomCooldown();
+          }
+        }
+
         if (transition.mode === 'outro') {
           transition.elapsed += dt;
           var tOut = clamp(transition.elapsed / transition.duration, 0, 1);
           transition.sceneAlpha = 1 - easeInCubic(tOut);
 
           if (tOut >= 1) {
-            applyActiveLevel(transition.targetParentId, true);
+            applyActiveLevel(transition.targetParentId, true, false, transition.targetStage);
             if (activeStage !== 'cluster') {
+              var nextAngles = getStageDefaultAngles(activeStage);
               cam.tx = 0;
               cam.ty = 0;
               cam.tz = 0;
               cam.goalTx = 0;
               cam.goalTy = 0;
               cam.goalTz = 0;
-              cam.yaw = DEFAULT_YAW;
-              cam.goalYaw = DEFAULT_YAW;
-              cam.pitch = DEFAULT_PITCH;
-              cam.goalPitch = DEFAULT_PITCH;
+              cam.yaw = nextAngles.yaw;
+              cam.goalYaw = nextAngles.yaw;
+              cam.pitch = nextAngles.pitch;
+              cam.goalPitch = nextAngles.pitch;
               cam.dist =
                 transition.direction === 'in'
                   ? clamp(baseFitDist * 1.35, MIN_DIST, MAX_DIST)
@@ -2983,8 +3377,14 @@ export function buildCosmosHtml(): string {
         gl.disableVertexAttribArray(starLoc.aAlpha);
         gl.disableVertexAttribArray(starLoc.aDust);
 
-        // ── Draw Call 2: Stage 0 Dotted Fibonacci Globe ("Me") ───────
-        if (activeStage === 'core') {
+        // ── Draw Call 2: Stage 0 ("Me") & Stage 1 (Triad: Brain · Soul · Gear) ─
+        var isEntryOrTriad = activeStage === 'me' || activeStage === 'triad';
+        var triadPositions = isEntryOrTriad ? getTriadPositions() : null;
+
+        if (isEntryOrTriad && triadPositions) {
+          var sSplit = clamp(triadSplit, 0, 1);
+          var brainScale = lerp(1.0, TRIAD_BRAIN_SCALE, sSplit);
+
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.useProgram(globeProg);
           gl.bindBuffer(gl.ARRAY_BUFFER, globeBuf);
@@ -2998,6 +3398,13 @@ export function buildCosmosHtml(): string {
           gl.vertexAttribPointer(globeLoc.aIsSwirl, 1, gl.FLOAT, false, 32, 28);
           gl.uniformMatrix4fv(globeLoc.uMvp, false, matMvp);
           gl.uniformMatrix4fv(globeLoc.uView, false, matView);
+          gl.uniform3f(
+            globeLoc.uOffset,
+            triadPositions.brain[0],
+            triadPositions.brain[1],
+            triadPositions.brain[2]
+          );
+          gl.uniform1f(globeLoc.uScale, brainScale);
           gl.uniform1f(globeLoc.uGlobeAngle, globeAngle);
           gl.uniform1f(globeLoc.uDpr, dpr);
           gl.uniform1f(globeLoc.uMaxPt, maxPointSize);
@@ -3008,61 +3415,94 @@ export function buildCosmosHtml(): string {
           gl.disableVertexAttribArray(globeLoc.aSize);
           gl.disableVertexAttribArray(globeLoc.aIsSwirl);
 
-          // Stage 0 Companion 3D Wireframes (Soul prism + Gear octahedron)
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-          gl.useProgram(wireProg);
-          gl.bindBuffer(gl.ARRAY_BUFFER, wireBuf);
-          gl.enableVertexAttribArray(wireLoc.aAnchor);
-          gl.enableVertexAttribArray(wireLoc.aLocal);
-          gl.enableVertexAttribArray(wireLoc.aColor);
-          gl.enableVertexAttribArray(wireLoc.aAlpha);
-          gl.enableVertexAttribArray(wireLoc.aSpeed);
-          gl.vertexAttribPointer(wireLoc.aAnchor, 3, gl.FLOAT, false, 44, 0);
-          gl.vertexAttribPointer(wireLoc.aLocal, 3, gl.FLOAT, false, 44, 12);
-          gl.vertexAttribPointer(wireLoc.aColor, 3, gl.FLOAT, false, 44, 24);
-          gl.vertexAttribPointer(wireLoc.aAlpha, 1, gl.FLOAT, false, 44, 36);
-          gl.vertexAttribPointer(wireLoc.aSpeed, 1, gl.FLOAT, false, 44, 40);
-          gl.uniformMatrix4fv(wireLoc.uMvp, false, matMvp);
-          gl.uniform1f(wireLoc.uTime, totalTime);
-          gl.uniform1f(wireLoc.uSceneAlpha, sceneAlpha);
-          gl.drawArrays(gl.LINES, 0, WIRE_VERT_COUNT);
-          gl.disableVertexAttribArray(wireLoc.aAnchor);
-          gl.disableVertexAttribArray(wireLoc.aLocal);
-          gl.disableVertexAttribArray(wireLoc.aColor);
-          gl.disableVertexAttribArray(wireLoc.aAlpha);
-          gl.disableVertexAttribArray(wireLoc.aSpeed);
+          if (sSplit > 0.005) {
+            var pieceAlpha = clamp((sSplit - 0.06) / 0.48, 0, 1) * sceneAlpha;
+            var pieceScale = lerp(0.18, 1.0, sSplit);
 
-          // Stage 0 Companion Particles (Soul wisp + ring + Gear core vertex)
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-          gl.useProgram(companionPtProg);
-          gl.bindBuffer(gl.ARRAY_BUFFER, companionPtBuf);
-          gl.enableVertexAttribArray(companionPtLoc.aAnchor);
-          gl.enableVertexAttribArray(companionPtLoc.aLocal);
-          gl.enableVertexAttribArray(companionPtLoc.aColor);
-          gl.enableVertexAttribArray(companionPtLoc.aSize);
-          gl.enableVertexAttribArray(companionPtLoc.aAlpha);
-          gl.enableVertexAttribArray(companionPtLoc.aPhase);
-          gl.enableVertexAttribArray(companionPtLoc.aMode);
-          gl.vertexAttribPointer(companionPtLoc.aAnchor, 3, gl.FLOAT, false, 52, 0);
-          gl.vertexAttribPointer(companionPtLoc.aLocal, 3, gl.FLOAT, false, 52, 12);
-          gl.vertexAttribPointer(companionPtLoc.aColor, 3, gl.FLOAT, false, 52, 24);
-          gl.vertexAttribPointer(companionPtLoc.aSize, 1, gl.FLOAT, false, 52, 36);
-          gl.vertexAttribPointer(companionPtLoc.aAlpha, 1, gl.FLOAT, false, 52, 40);
-          gl.vertexAttribPointer(companionPtLoc.aPhase, 1, gl.FLOAT, false, 52, 44);
-          gl.vertexAttribPointer(companionPtLoc.aMode, 1, gl.FLOAT, false, 52, 48);
-          gl.uniformMatrix4fv(companionPtLoc.uMvp, false, matMvp);
-          gl.uniform1f(companionPtLoc.uTime, totalTime);
-          gl.uniform1f(companionPtLoc.uDpr, dpr);
-          gl.uniform1f(companionPtLoc.uMaxPt, maxPointSize);
-          gl.uniform1f(companionPtLoc.uSceneAlpha, sceneAlpha);
-          gl.drawArrays(gl.POINTS, 0, COMPANION_PT_COUNT);
-          gl.disableVertexAttribArray(companionPtLoc.aAnchor);
-          gl.disableVertexAttribArray(companionPtLoc.aLocal);
-          gl.disableVertexAttribArray(companionPtLoc.aColor);
-          gl.disableVertexAttribArray(companionPtLoc.aSize);
-          gl.disableVertexAttribArray(companionPtLoc.aAlpha);
-          gl.disableVertexAttribArray(companionPtLoc.aPhase);
-          gl.disableVertexAttribArray(companionPtLoc.aMode);
+            if (pieceAlpha > 0.005) {
+              // Triad 3D Wireframes (Soul inner prism + Gear octahedron)
+              gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+              gl.useProgram(wireProg);
+              gl.bindBuffer(gl.ARRAY_BUFFER, wireBuf);
+              gl.enableVertexAttribArray(wireLoc.aBodyId);
+              gl.enableVertexAttribArray(wireLoc.aLocal);
+              gl.enableVertexAttribArray(wireLoc.aColor);
+              gl.enableVertexAttribArray(wireLoc.aAlpha);
+              gl.enableVertexAttribArray(wireLoc.aSpeed);
+              gl.vertexAttribPointer(wireLoc.aBodyId, 1, gl.FLOAT, false, 36, 0);
+              gl.vertexAttribPointer(wireLoc.aLocal, 3, gl.FLOAT, false, 36, 4);
+              gl.vertexAttribPointer(wireLoc.aColor, 3, gl.FLOAT, false, 36, 16);
+              gl.vertexAttribPointer(wireLoc.aAlpha, 1, gl.FLOAT, false, 36, 28);
+              gl.vertexAttribPointer(wireLoc.aSpeed, 1, gl.FLOAT, false, 36, 32);
+              gl.uniformMatrix4fv(wireLoc.uMvp, false, matMvp);
+              gl.uniform3f(
+                wireLoc.uSoulPos,
+                triadPositions.soul[0],
+                triadPositions.soul[1],
+                triadPositions.soul[2]
+              );
+              gl.uniform3f(
+                wireLoc.uGearPos,
+                triadPositions.gear[0],
+                triadPositions.gear[1],
+                triadPositions.gear[2]
+              );
+              gl.uniform1f(wireLoc.uBodyScale, pieceScale);
+              gl.uniform1f(wireLoc.uTime, totalTime);
+              gl.uniform1f(wireLoc.uSceneAlpha, pieceAlpha);
+              gl.drawArrays(gl.LINES, 0, WIRE_VERT_COUNT);
+              gl.disableVertexAttribArray(wireLoc.aBodyId);
+              gl.disableVertexAttribArray(wireLoc.aLocal);
+              gl.disableVertexAttribArray(wireLoc.aColor);
+              gl.disableVertexAttribArray(wireLoc.aAlpha);
+              gl.disableVertexAttribArray(wireLoc.aSpeed);
+
+              // Triad Particles (Soul wisp + ring + Gear core/vertices)
+              gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+              gl.useProgram(companionPtProg);
+              gl.bindBuffer(gl.ARRAY_BUFFER, companionPtBuf);
+              gl.enableVertexAttribArray(companionPtLoc.aBodyId);
+              gl.enableVertexAttribArray(companionPtLoc.aLocal);
+              gl.enableVertexAttribArray(companionPtLoc.aColor);
+              gl.enableVertexAttribArray(companionPtLoc.aSize);
+              gl.enableVertexAttribArray(companionPtLoc.aAlpha);
+              gl.enableVertexAttribArray(companionPtLoc.aPhase);
+              gl.enableVertexAttribArray(companionPtLoc.aMode);
+              gl.vertexAttribPointer(companionPtLoc.aBodyId, 1, gl.FLOAT, false, 44, 0);
+              gl.vertexAttribPointer(companionPtLoc.aLocal, 3, gl.FLOAT, false, 44, 4);
+              gl.vertexAttribPointer(companionPtLoc.aColor, 3, gl.FLOAT, false, 44, 16);
+              gl.vertexAttribPointer(companionPtLoc.aSize, 1, gl.FLOAT, false, 44, 28);
+              gl.vertexAttribPointer(companionPtLoc.aAlpha, 1, gl.FLOAT, false, 44, 32);
+              gl.vertexAttribPointer(companionPtLoc.aPhase, 1, gl.FLOAT, false, 44, 36);
+              gl.vertexAttribPointer(companionPtLoc.aMode, 1, gl.FLOAT, false, 44, 40);
+              gl.uniformMatrix4fv(companionPtLoc.uMvp, false, matMvp);
+              gl.uniform3f(
+                companionPtLoc.uSoulPos,
+                triadPositions.soul[0],
+                triadPositions.soul[1],
+                triadPositions.soul[2]
+              );
+              gl.uniform3f(
+                companionPtLoc.uGearPos,
+                triadPositions.gear[0],
+                triadPositions.gear[1],
+                triadPositions.gear[2]
+              );
+              gl.uniform1f(companionPtLoc.uBodyScale, pieceScale);
+              gl.uniform1f(companionPtLoc.uTime, totalTime);
+              gl.uniform1f(companionPtLoc.uDpr, dpr);
+              gl.uniform1f(companionPtLoc.uMaxPt, maxPointSize);
+              gl.uniform1f(companionPtLoc.uSceneAlpha, pieceAlpha);
+              gl.drawArrays(gl.POINTS, 0, COMPANION_PT_COUNT);
+              gl.disableVertexAttribArray(companionPtLoc.aBodyId);
+              gl.disableVertexAttribArray(companionPtLoc.aLocal);
+              gl.disableVertexAttribArray(companionPtLoc.aColor);
+              gl.disableVertexAttribArray(companionPtLoc.aSize);
+              gl.disableVertexAttribArray(companionPtLoc.aAlpha);
+              gl.disableVertexAttribArray(companionPtLoc.aPhase);
+              gl.disableVertexAttribArray(companionPtLoc.aMode);
+            }
+          }
         }
 
         // ── Draw Call 3: Stage 1 Batched Spiral Particle Galaxies ────
@@ -3099,73 +3539,111 @@ export function buildCosmosHtml(): string {
         // ── Stage 3+ Observatory Geometry & Label Prep ───────────────
         var labelTargets = [];
 
-        if (activeStage === 'core' && activeAnchor) {
-          var coreP = projectWorldPoint(0, 0, 0);
-          var soulP = projectWorldPoint(SOUL_POS[0], SOUL_POS[1], SOUL_POS[2]);
-          var gearP = projectWorldPoint(GEAR_POS[0], GEAR_POS[1], GEAR_POS[2]);
+        if (isEntryOrTriad && triadPositions) {
+          var splitVal = clamp(triadSplit, 0, 1);
+          var brainP = projectWorldPoint(
+            triadPositions.brain[0],
+            triadPositions.brain[1],
+            triadPositions.brain[2]
+          );
+          var soulP = projectWorldPoint(
+            triadPositions.soul[0],
+            triadPositions.soul[1],
+            triadPositions.soul[2]
+          );
+          var gearP = projectWorldPoint(
+            triadPositions.gear[0],
+            triadPositions.gear[1],
+            triadPositions.gear[2]
+          );
 
-          if (coreP) {
-            labelTargets.push({ body: activeAnchor, proj: coreP });
-          }
-          if (soulP) {
+          // Stage 0 pure "Me" label fades out as split begins
+          var meLabelAlpha = clamp(1 - splitVal / 0.35, 0, 1);
+          if (meLabelAlpha > 0.02 && brainP && activeAnchor) {
             labelTargets.push({
               body: {
-                data: { id: '__pillar_soul__', title: 'Soul', nodeType: 'folder' },
-                radius: 13,
-                focusAlpha: 1,
-                isCompanion: true
+                data: { id: '__stage0_me__', title: 'Me', nodeType: 'folder' },
+                radius: GLOBE_RADIUS * lerp(1.0, TRIAD_BRAIN_SCALE, splitVal),
+                focusAlpha: meLabelAlpha
               },
-              proj: soulP
-            });
-          }
-          if (gearP) {
-            labelTargets.push({
-              body: {
-                data: { id: '__pillar_gear__', title: 'Gear', nodeType: 'folder' },
-                radius: 13,
-                focusAlpha: 1,
-                isCompanion: true
-              },
-              proj: gearP
+              proj: brainP
             });
           }
 
-          // Ultra-delicate clipped 1px starlight tether lines on 2D overlay
+          // Stage 1 Triad labels ("Brain", "Soul", "Gear") fade in as split completes
+          var triadLabelAlpha = clamp((splitVal - 0.35) / 0.50, 0, 1);
+          if (triadLabelAlpha > 0.02) {
+            if (brainP) {
+              labelTargets.push({
+                body: {
+                  data: { id: '__pillar_brain__', title: 'Brain', nodeType: 'folder' },
+                  radius: GLOBE_RADIUS * TRIAD_BRAIN_SCALE,
+                  focusAlpha: triadLabelAlpha
+                },
+                proj: brainP
+              });
+            }
+            if (soulP) {
+              labelTargets.push({
+                body: {
+                  data: { id: '__pillar_soul__', title: 'Soul', nodeType: 'folder' },
+                  radius: TRIAD_SOUL_RADIUS,
+                  focusAlpha: triadLabelAlpha,
+                  isCompanion: true
+                },
+                proj: soulP
+              });
+            }
+            if (gearP) {
+              labelTargets.push({
+                body: {
+                  data: { id: '__pillar_gear__', title: 'Gear', nodeType: 'folder' },
+                  radius: TRIAD_GEAR_RADIUS,
+                  focusAlpha: triadLabelAlpha,
+                  isCompanion: true
+                },
+                proj: gearP
+              });
+            }
+          }
+
+          // Razor-thin 1px triangular constellation hairlines (ONLY in Triad, clipped outside halos)
           if (overlayCtx) {
             overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
             overlayCtx.clearRect(0, 0, width, height);
-            if (coreP && sceneAlpha > 0.01) {
-              var meScreenR = (GLOBE_RADIUS * projScaleY / Math.max(1, coreP.w)) * (height * 0.5);
-              var companionTargets = [soulP, gearP];
+            var lineAlpha = clamp((splitVal - 0.18) / 0.62, 0, 1) * sceneAlpha;
+            if (lineAlpha > 0.01 && brainP && soulP && gearP) {
+              var brainScreenR =
+                (GLOBE_RADIUS * TRIAD_BRAIN_SCALE * projScaleY / Math.max(1, brainP.w)) *
+                (height * 0.5);
+              var soulScreenR =
+                (TRIAD_SOUL_RADIUS * projScaleY / Math.max(1, soulP.w)) * (height * 0.5);
+              var gearScreenR =
+                (TRIAD_GEAR_RADIUS * projScaleY / Math.max(1, gearP.w)) * (height * 0.5);
+
+              var triEdges = [
+                { a: brainP, b: soulP, rA: brainScreenR + 10, rB: soulScreenR + 10 },
+                { a: soulP, b: gearP, rA: soulScreenR + 10, rB: gearScreenR + 10 },
+                { a: gearP, b: brainP, rA: gearScreenR + 10, rB: brainScreenR + 10 }
+              ];
+
               overlayCtx.save();
-              overlayCtx.globalAlpha = sceneAlpha;
+              overlayCtx.globalAlpha = lineAlpha;
               overlayCtx.lineWidth = 1;
               overlayCtx.lineCap = 'round';
-              for (var ti = 0; ti < companionTargets.length; ti++) {
-                var tp = companionTargets[ti];
-                if (!tp) continue;
-                var compScreenR = (13.5 * projScaleY / Math.max(1, tp.w)) * (height * 0.5);
-                var tdx = tp.sx - coreP.sx;
-                var tdy = tp.sy - coreP.sy;
-                var tDist = Math.hypot(tdx, tdy);
-                var clipStart = meScreenR + 10;
-                var clipEnd = compScreenR + 9;
-                if (tDist <= clipStart + clipEnd + 8) continue;
-                var tux = tdx / tDist;
-                var tuy = tdy / tDist;
-                var tx0 = coreP.sx + tux * clipStart;
-                var ty0 = coreP.sy + tuy * clipStart;
-                var tx1 = tp.sx - tux * clipEnd;
-                var ty1 = tp.sy - tuy * clipEnd;
-                var grad = overlayCtx.createLinearGradient(tx0, ty0, tx1, ty1);
-                grad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
-                grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.10)');
-                grad.addColorStop(0.78, 'rgba(255, 255, 255, 0.10)');
-                grad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
-                overlayCtx.strokeStyle = grad;
+              overlayCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+
+              for (var te = 0; te < triEdges.length; te++) {
+                var edge = triEdges[te];
+                var edx = edge.b.sx - edge.a.sx;
+                var edy = edge.b.sy - edge.a.sy;
+                var eDist = Math.hypot(edx, edy);
+                if (eDist <= edge.rA + edge.rB + 6) continue;
+                var eux = edx / eDist;
+                var euy = edy / eDist;
                 overlayCtx.beginPath();
-                overlayCtx.moveTo(tx0, ty0);
-                overlayCtx.lineTo(tx1, ty1);
+                overlayCtx.moveTo(edge.a.sx + eux * edge.rA, edge.a.sy + euy * edge.rA);
+                overlayCtx.lineTo(edge.b.sx - eux * edge.rB, edge.b.sy - euy * edge.rB);
                 overlayCtx.stroke();
               }
               overlayCtx.restore();
@@ -3184,7 +3662,12 @@ export function buildCosmosHtml(): string {
             }
           }
         } else if (activeStage === 'system') {
+          if (overlayCtx) {
+            overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            overlayCtx.clearRect(0, 0, width, height);
+          }
           var fgStarQueue = [];
+          var gearClusterFrames = [];
           for (var si = 0; si < levelBodies.length; si++) {
             var sb = levelBodies[si];
             var stTargetA = !selectedEntryId || selectedEntryId === sb.data.id ? 1.0 : 0.25;
@@ -3192,6 +3675,9 @@ export function buildCosmosHtml(): string {
             var sProj = projectWorldPoint(sb.wx, sb.wy, sb.wz);
             if (!sProj) continue;
             labelTargets.push({ body: sb, proj: sProj });
+            if (activePillar === 'gear') {
+              gearClusterFrames.push({ proj: sProj, alpha: sb.focusAlpha });
+            }
             fgStarQueue.push({
               wx: sb.wx,
               wy: sb.wy,
@@ -3249,6 +3735,27 @@ export function buildCosmosHtml(): string {
             gl.disableVertexAttribArray(fgStarLoc.aSize);
             gl.disableVertexAttribArray(fgStarLoc.aAlpha);
             gl.disableVertexAttribArray(fgStarLoc.aPhase);
+          }
+
+          // Subtle machined silver diamond frames for Gear cluster folders
+          if (overlayCtx && gearClusterFrames.length > 0 && sceneAlpha > 0.01) {
+            overlayCtx.save();
+            overlayCtx.lineWidth = 1;
+            for (var gcf = 0; gcf < gearClusterFrames.length; gcf++) {
+              var gf = gearClusterFrames[gcf];
+              var gp = gf.proj;
+              var diaR = clamp((15 * projScaleY / Math.max(1, gp.w)) * (height * 0.5), 11, 22);
+              overlayCtx.strokeStyle =
+                'rgba(203, 213, 225, ' + (0.34 * gf.alpha * sceneAlpha).toFixed(3) + ')';
+              overlayCtx.beginPath();
+              overlayCtx.moveTo(gp.sx, gp.sy - diaR);
+              overlayCtx.lineTo(gp.sx + diaR, gp.sy);
+              overlayCtx.lineTo(gp.sx, gp.sy + diaR);
+              overlayCtx.lineTo(gp.sx - diaR, gp.sy);
+              overlayCtx.closePath();
+              overlayCtx.stroke();
+            }
+            overlayCtx.restore();
           }
         } else {
           // Stage 3+: 360° Celestial Observatory
@@ -3637,7 +4144,7 @@ export function buildCosmosHtml(): string {
               ? 'cosmos-label selected'
               : lBody.isCompanion
                 ? 'cosmos-label companion'
-                : activeStage === 'core' || activeStage === 'galaxies' || lData.nodeType === 'folder'
+                : activeStage === 'me' || activeStage === 'triad' || activeStage === 'galaxies' || lData.nodeType === 'folder'
                   ? 'cosmos-label major'
                   : 'cosmos-label';
             var rx = Math.round(lx);

@@ -12,7 +12,15 @@ export interface CosmosNode {
 
 export function resolveCosmosNodeColor(node: ParsedNode): string {
   if (node.depth === 0) {
-    return Colors.tier.core;
+    return Colors.pillar[node.pillar] ?? Colors.tier.core;
+  }
+
+  if (node.pillar === 'soul') {
+    return node.color || Colors.pillar.soul;
+  }
+
+  if (node.pillar === 'gear') {
+    return node.color || Colors.pillar.gear;
   }
 
   if (node.nodeType === 'entry') {
@@ -106,6 +114,7 @@ export function buildCosmosGraphData(nodes: ParsedNode[]): {
     engineNodes.push({
       id: node.id,
       parentId: node.parentId,
+      pillar: node.pillar,
       title: node.title,
       nodeType: node.nodeType,
       depth: node.depth,
