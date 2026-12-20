@@ -22,19 +22,30 @@ import {
   Spacing,
   tierColor,
 } from '@/theme/tokens';
-import type { NodeType, ParsedNode } from '@/types';
-import { STATUS_PRESETS, type StatusConfig } from '@/constants/statuses';
+import type { NodePillar, NodeStatus, NodeType, ParsedNode } from '@/types';
+import { STATUS_LIST, STATUS_PRESETS, type StatusConfig } from '@/constants/statuses';
+import {
+  SOUL_KIND_OPTIONS,
+  getGearSpecPreview,
+  getSoulKind,
+} from '@/constants/pillars';
 import { createNode } from '@/db/repository';
 import {
   detectDuplicateKind,
   scoreFuzzyMatch,
 } from '@/utils/fuzzySearch';
-import { hapticLight, hapticMedium, hapticWarning } from '@/utils/haptics';
+import {
+  hapticLight,
+  hapticMedium,
+  hapticSelection,
+  hapticWarning,
+} from '@/utils/haptics';
 import { TextInputField } from '../common/TextInputField';
 
 export interface AddNodeFABProps {
   parentId: string;
   parentDepth: number;
+  pillar?: NodePillar;
   existingSiblings?: ParsedNode[];
   onCreated: (node: ParsedNode) => void;
   onSelectExisting?: (node: ParsedNode) => void;
@@ -54,6 +65,7 @@ function getStatusPreset(status: string | null): StatusConfig | null {
 export function AddNodeFAB({
   parentId,
   parentDepth,
+  pillar = 'core',
   existingSiblings = [],
   onCreated,
   onSelectExisting,
@@ -71,6 +83,10 @@ export function AddNodeFAB({
   );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [entryStatus, setEntryStatus] = useState<NodeStatus | null>(null);
+  const [entryRating, setEntryRating] = useState<number | null>(null);
+  const [entrySoulKind, setEntrySoulKind] = useState<string | null>(null);
+  const [entryNotes, setEntryNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [allowSimilarOverride, setAllowSimilarOverride] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +94,10 @@ export function AddNodeFAB({
   const resetForm = () => {
     setTitle('');
     setDescription('');
+    setEntryStatus(null);
+    setEntryRating(null);
+    setEntrySoulKind(null);
+    setEntryNotes('');
     setNodeType(getDefaultType(parentDepth));
     setAllowSimilarOverride(false);
     setError(null);
@@ -184,6 +204,7 @@ export function AddNodeFAB({
         effectiveNodeType === 'folder'
           ? 'folder-outline'
           : 'document-text-outline';
+      const trimmedNotes = entryNotes.trim();
 
       const newNode = await createNode({
         parentId,
@@ -193,6 +214,20 @@ export function AddNodeFAB({
           effectiveNodeType === 'folder'
             ? description.trim() || undefined
             : undefined,
+        status:
+          effectiveNodeType === 'entry' && pillar === 'core'
+            ? entryStatus
+            : null,
+        rating:
+          effectiveNodeType === 'entry' && pillar === 'core'
+            ? entryRating
+            : null,
+        metadata:
+          effectiveNodeType === 'entry' && pillar === 'soul' && entrySoulKind
+            ? { Kind: entrySoulKind }
+            : undefined,
+        notes:
+          effectiveNodeType === 'entry' && trimmedNotes ? trimmedNotes : null,
         icon: defaultIcon,
         color: tierColor(targetDepth),
       });
@@ -306,7 +341,15 @@ export function AddNodeFAB({
                 }}
                 placeholder={
                   isFolder
-                    ? 'e.g. Science, Tech, Media'
+                    ? pillar === 'soul'
+                      ? 'e.g. Principles, Routines, Values'
+                      : pillar === 'gear'
+                      ? 'e.g. Desk Setup, Audio, Bikes'
+                      : 'e.g. Science, Tech, Media'
+                    : pillar === 'soul'
+                    ? 'e.g. Morning Walk, Dark Mode First'
+                    : pillar === 'gear'
+                    ? 'e.g. ThinkPad T14, Keychron Q1'
                     : 'e.g. Interstellar, Paper Notes'
                 }
                 autoFocus
@@ -323,13 +366,24 @@ export function AddNodeFAB({
                   </Text>
                   {matchingSiblings.map((sibling, index) => {
                     const siblingIsFolder = sibling.nodeType === 'folder';
-                    const statusPreset = !siblingIsFolder
-                      ? getStatusPreset(sibling.status)
-                      : null;
+                    const siblingPillar = sibling.pillar ?? 'core';
+                    const statusPreset =
+                      !siblingIsFolder && siblingPillar === 'core'
+                        ? getStatusPreset(sibling.status)
+                        : null;
                     const hasRating =
                       !siblingIsFolder &&
+                      siblingPillar === 'core' &&
                       sibling.rating !== null &&
                       sibling.rating !== undefined;
+                    const siblingGearSpec =
+                      !siblingIsFolder && siblingPillar === 'gear'
+                        ? getGearSpecPreview(sibling.metadata, 1)
+                        : null;
+                    const siblingSoulKind =
+                      !siblingIsFolder && siblingPillar === 'soul'
+                        ? getSoulKind(sibling.metadata)
+                        : null;
 
                     return (
                       <Pressable
@@ -381,6 +435,24 @@ export function AddNodeFAB({
                             />
                             <Text style={styles.previewRatingText}>
                               {sibling.rating}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {siblingGearSpec ? (
+                          <Text
+                            style={styles.previewGearSpec}
+                            numberOfLines={1}>
+                            {siblingGearSpec}
+                          </Text>
+                        ) : null}
+
+                        {siblingSoulKind ? (
+                          <View style={styles.previewSoulChip}>
+                            <Text
+                              style={styles.previewSoulChipText}
+                              numberOfLines={1}>
+                              {siblingSoulKind}
                             </Text>
                           </View>
                         ) : null}
@@ -475,7 +547,189 @@ export function AddNodeFAB({
                   numberOfLines={2}
                   style={styles.inputSpacing}
                 />
-              ) : null}
+              ) : pillar === 'core' ? (
+                <>
+                  {/* Optional Status */}
+                  <View style={styles.entryFieldGroup}>
+                    <View style={styles.fieldHeaderRow}>
+                      <Text style={styles.fieldLabel}>Status (Optional)</Text>
+                      {entryStatus !== null ? (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={() => setEntryStatus(null)}>
+                          <Text style={styles.clearActionText}>Clear</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={styles.chipsWrap}>
+                      {STATUS_LIST.map((preset) => {
+                        const active = entryStatus === preset.value;
+                        return (
+                          <Pressable
+                            key={String(preset.value)}
+                            onPress={() => {
+                              hapticSelection();
+                              setEntryStatus((prev) =>
+                                prev === preset.value ? null : preset.value
+                              );
+                            }}
+                            style={[
+                              styles.hairlineChip,
+                              active && {
+                                borderColor: preset.color,
+                                backgroundColor: 'rgba(255, 255, 255, 0.07)',
+                              },
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}>
+                            <Text
+                              style={[
+                                styles.hairlineChipText,
+                                active && {
+                                  color: preset.color,
+                                  fontWeight: FontWeight.bold,
+                                },
+                              ]}>
+                              {preset.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {/* Optional 1-10 Rating */}
+                  <View style={styles.entryFieldGroup}>
+                    <View style={styles.fieldHeaderRow}>
+                      <Text style={styles.fieldLabel}>Rating (Optional)</Text>
+                      {entryRating !== null ? (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={() => setEntryRating(null)}>
+                          <Text style={styles.clearActionText}>Clear</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={styles.compactRatingRow}>
+                      <View style={styles.compactDotsRow}>
+                        {Array.from({ length: 10 }, (_, idx) => {
+                          const score = idx + 1;
+                          const active =
+                            entryRating !== null && score <= entryRating;
+                          return (
+                            <Pressable
+                              key={score}
+                              hitSlop={4}
+                              onPress={() => {
+                                hapticLight();
+                                setEntryRating((prev) =>
+                                  prev === score ? null : score
+                                );
+                              }}
+                              style={styles.compactDotTouch}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Rate ${score} out of 10`}>
+                              <View
+                                style={[
+                                  styles.compactDot,
+                                  active
+                                    ? styles.compactDotActive
+                                    : styles.compactDotInactive,
+                                ]}
+                              />
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      <Text style={styles.compactRatingText}>
+                        {entryRating !== null ? `${entryRating}/10` : 'Unrated'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Optional Notes */}
+                  <TextInputField
+                    label="Notes (Optional)"
+                    value={entryNotes}
+                    onChangeText={setEntryNotes}
+                    placeholder="Thoughts, reviews, or reminders..."
+                    multiline
+                    numberOfLines={2}
+                    inputStyle={styles.compactNotesInput}
+                    style={styles.inputSpacing}
+                  />
+                </>
+              ) : pillar === 'gear' ? (
+                <TextInputField
+                  label="Specs / Notes (Optional)"
+                  value={entryNotes}
+                  onChangeText={setEntryNotes}
+                  placeholder="Key specs or maintenance notes..."
+                  multiline
+                  numberOfLines={2}
+                  inputStyle={styles.compactNotesInput}
+                  style={styles.inputSpacing}
+                />
+              ) : (
+                <>
+                  {/* Soul Kind / Rhythm Selector */}
+                  <View style={styles.entryFieldGroup}>
+                    <View style={styles.fieldHeaderRow}>
+                      <Text style={styles.fieldLabel}>
+                        Kind / Rhythm (Optional)
+                      </Text>
+                      {entrySoulKind !== null ? (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={() => setEntrySoulKind(null)}>
+                          <Text style={styles.clearActionText}>Clear</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={styles.chipsWrap}>
+                      {SOUL_KIND_OPTIONS.map((kindOption) => {
+                        const active = entrySoulKind === kindOption;
+                        return (
+                          <Pressable
+                            key={kindOption}
+                            onPress={() => {
+                              hapticSelection();
+                              setEntrySoulKind((prev) =>
+                                prev === kindOption ? null : kindOption
+                              );
+                            }}
+                            style={[
+                              styles.hairlineChip,
+                              active && styles.soulChipActive,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}>
+                            <Text
+                              style={[
+                                styles.hairlineChipText,
+                                active && styles.soulChipTextActive,
+                              ]}>
+                              {kindOption}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {/* Optional Notes */}
+                  <TextInputField
+                    label="Notes (Optional)"
+                    value={entryNotes}
+                    onChangeText={setEntryNotes}
+                    placeholder="Context, principles, or reflections..."
+                    multiline
+                    numberOfLines={2}
+                    inputStyle={styles.compactNotesInput}
+                    style={styles.inputSpacing}
+                  />
+                </>
+              )}
             </ScrollView>
 
             {/* Actions */}
@@ -553,7 +807,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: '100%',
     maxWidth: 400,
-    maxHeight: '86%',
+    maxHeight: '88%',
     backgroundColor: Colors.bg.elevated,
     borderRadius: Radius.lg,
     borderWidth: 1,
@@ -603,10 +857,99 @@ const styles = StyleSheet.create({
     fontWeight: FontWeight.bold,
   },
   formScroll: {
-    maxHeight: 320,
+    flexShrink: 1,
+    maxHeight: 380,
   },
   inputSpacing: {
     marginBottom: Spacing.md,
+  },
+  compactNotesInput: {
+    minHeight: 68,
+    maxHeight: 96,
+    textAlignVertical: 'top',
+  },
+  entryFieldGroup: {
+    marginBottom: Spacing.md,
+    gap: Spacing.xs + 2,
+  },
+  fieldHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  fieldLabel: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  clearActionText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    color: Colors.text.muted,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs + 2,
+  },
+  hairlineChip: {
+    paddingHorizontal: Spacing.sm + 2,
+    paddingVertical: Spacing.xs + 1,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+    backgroundColor: Colors.bg.surface,
+  },
+  hairlineChipText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
+  },
+  soulChipActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderColor: 'rgba(165, 180, 252, 0.45)',
+  },
+  soulChipTextActive: {
+    color: Colors.text.primary,
+    fontWeight: FontWeight.bold,
+  },
+  compactRatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  compactDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  compactDotTouch: {
+    paddingVertical: 4,
+    paddingHorizontal: 1,
+  },
+  compactDot: {
+    width: 12,
+    height: 12,
+    borderRadius: Radius.sm,
+  },
+  compactDotActive: {
+    backgroundColor: Colors.tier.core,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 166, 35, 0.6)',
+  },
+  compactDotInactive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+  },
+  compactRatingText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    color: Colors.text.secondary,
   },
   previewCard: {
     backgroundColor: Colors.bg.surface,
@@ -672,6 +1015,27 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: FontWeight.bold,
     color: Colors.tier.core,
+  },
+  previewGearSpec: {
+    fontFamily: FontFamily.mono,
+    fontSize: 10,
+    color: Colors.text.secondary,
+    maxWidth: 110,
+  },
+  previewSoulChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    maxWidth: 96,
+  },
+  previewSoulChipText: {
+    fontFamily: FontFamily.mono,
+    fontSize: 10,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
   },
   guardBanner: {
     borderRadius: Radius.md,

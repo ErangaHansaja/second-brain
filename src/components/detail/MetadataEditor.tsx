@@ -25,6 +25,11 @@ export interface MetadataEditorProps {
   metadata: Record<string, unknown>;
   editable?: boolean;
   onChange?: (newMetadata: Record<string, unknown>) => void;
+  addLabel?: string;
+  emptyText?: string;
+  keyPlaceholder?: string;
+  valuePlaceholder?: string;
+  reservedKeys?: string[];
   style?: StyleProp<ViewStyle>;
 }
 
@@ -32,6 +37,11 @@ export function MetadataEditor({
   metadata,
   editable = false,
   onChange,
+  addLabel = 'Add Metadata Field',
+  emptyText = 'No details added',
+  keyPlaceholder = 'e.g. Season, Episodes, Price, Location',
+  valuePlaceholder = 'e.g. 3, 24, 1500',
+  reservedKeys = [],
   style,
 }: MetadataEditorProps) {
   const [modalVisible, setModalVisible] = useState(false);
@@ -71,6 +81,15 @@ export function MetadataEditor({
 
     if (!trimmedKey) {
       setError('Field name is required');
+      return;
+    }
+
+    if (
+      reservedKeys.some(
+        (reserved) => reserved.toLowerCase() === trimmedKey.toLowerCase()
+      )
+    ) {
+      setError(`"${trimmedKey}" is managed by the selector above`);
       return;
     }
 
@@ -139,7 +158,7 @@ export function MetadataEditor({
           ))}
         </View>
       ) : !editable ? (
-        <Text style={styles.emptyText}>No details added</Text>
+        <Text style={styles.emptyText}>{emptyText}</Text>
       ) : null}
 
       {editable ? (
@@ -149,10 +168,10 @@ export function MetadataEditor({
             pressed && styles.addFieldBtnPressed,
           ]}
           onPress={handleOpenAdd}
-          accessibilityLabel="Add metadata field"
+          accessibilityLabel={addLabel}
           accessibilityRole="button">
           <Ionicons name="add" size={14} color={Colors.tier.core} />
-          <Text style={styles.addFieldText}>Add Metadata Field</Text>
+          <Text style={styles.addFieldText}>{addLabel}</Text>
         </Pressable>
       ) : null}
 
@@ -173,7 +192,7 @@ export function MetadataEditor({
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {editingKey ? 'Edit Field' : 'Add Metadata Field'}
+                {editingKey ? 'Edit Field' : addLabel}
               </Text>
               <Pressable
                 hitSlop={8}
@@ -189,7 +208,7 @@ export function MetadataEditor({
                 setFieldName(t);
                 if (error) setError(null);
               }}
-              placeholder="e.g. Season, Episodes, Price, Location"
+              placeholder={keyPlaceholder}
               autoFocus={!editingKey}
               autoCapitalize="none"
               error={error}
@@ -200,7 +219,7 @@ export function MetadataEditor({
               label="Value"
               value={fieldValue}
               onChangeText={setFieldValue}
-              placeholder="e.g. 3, 24, 1500"
+              placeholder={valuePlaceholder}
               autoFocus={Boolean(editingKey)}
               onSubmitEditing={handleSaveField}
               style={styles.modalInput}

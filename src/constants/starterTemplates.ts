@@ -1,4 +1,5 @@
 import { Colors } from '../theme/tokens';
+import type { NodePillar } from '../types';
 
 export interface TemplateDefinition {
   title: string;
@@ -8,33 +9,7 @@ export interface TemplateDefinition {
   children?: TemplateDefinition[];
 }
 
-export const STARTER_TEMPLATES: TemplateDefinition[] = [
-  {
-    title: 'Food',
-    icon: 'restaurant-outline',
-    color: Colors.tier.galaxy,
-    description: 'Favorite dishes, restaurants, and recipes',
-    children: [
-      {
-        title: 'Liked',
-        icon: 'heart-outline',
-        color: Colors.semantic.danger,
-        description: 'Dishes and restaurants you loved',
-      },
-      {
-        title: 'Disliked',
-        icon: 'thumbs-down-outline',
-        color: Colors.text.muted,
-        description: 'Dishes and spots to skip next time',
-      },
-      {
-        title: 'Want to Try',
-        icon: 'bookmark-outline',
-        color: Colors.tier.core,
-        description: 'Places and recipes to try next',
-      },
-    ],
-  },
+export const CORE_STARTER_TEMPLATES: TemplateDefinition[] = [
   {
     title: 'Entertainment',
     icon: 'film-outline',
@@ -71,21 +46,27 @@ export const STARTER_TEMPLATES: TemplateDefinition[] = [
     title: 'Work',
     icon: 'briefcase-outline',
     color: Colors.tier.core,
-    description: 'Projects and tasks',
+    description: 'Career, tasks, and work notes',
     children: [
-      {
-        title: 'Projects',
-        icon: 'folder-outline',
-        color: Colors.tier.core,
-        description: 'Ongoing projects and milestones',
-      },
       {
         title: 'Tasks',
         icon: 'checkbox-outline',
         color: Colors.semantic.success,
         description: 'Action items and to-dos',
       },
+      {
+        title: 'Notes',
+        icon: 'document-text-outline',
+        color: Colors.tier.core,
+        description: 'Meetings, decisions, and work references',
+      },
     ],
+  },
+  {
+    title: 'Projects',
+    icon: 'rocket-outline',
+    color: Colors.tier.galaxy,
+    description: 'Personal builds, side projects, and experiments',
   },
   {
     title: 'Study',
@@ -108,9 +89,79 @@ export const STARTER_TEMPLATES: TemplateDefinition[] = [
     ],
   },
   {
-    title: 'Hobbies',
-    icon: 'compass-outline',
-    color: Colors.tier.moon,
-    description: 'Side projects and personal interests',
+    title: 'Food',
+    icon: 'restaurant-outline',
+    color: Colors.tier.galaxy,
+    description: 'Favorite dishes, restaurants, and recipes',
+    children: [
+      {
+        title: 'Liked',
+        icon: 'heart-outline',
+        color: Colors.semantic.danger,
+        description: 'Dishes and restaurants you loved',
+      },
+      {
+        title: 'Disliked',
+        icon: 'thumbs-down-outline',
+        color: Colors.text.muted,
+        description: 'Dishes and spots to skip next time',
+      },
+      {
+        title: 'Want to Try',
+        icon: 'bookmark-outline',
+        color: Colors.tier.core,
+        description: 'Places and recipes to try next',
+      },
+    ],
   },
 ];
+
+export const SOUL_STARTER_TEMPLATES: TemplateDefinition[] = [
+  {
+    title: 'Identity',
+    icon: 'person-outline',
+    color: Colors.pillar.soul,
+    description: 'Core values, principles, and personal rules',
+  },
+  {
+    title: 'Preferences',
+    icon: 'options-outline',
+    color: Colors.pillar.soul,
+    description: 'Tastes, defaults, and personal workflows',
+  },
+  {
+    title: 'Habits',
+    icon: 'repeat-outline',
+    color: Colors.pillar.soul,
+    description: 'Daily, weekly, and ongoing routines',
+  },
+];
+
+export const GEAR_STARTER_TEMPLATES: TemplateDefinition[] = [
+  {
+    title: 'Tech & Desk',
+    icon: 'laptop-outline',
+    color: Colors.pillar.gear,
+    description: 'Laptops, monitors, peripherals, and desk setup',
+  },
+  {
+    title: 'Electronics & DIY',
+    icon: 'hardware-chip-outline',
+    color: Colors.pillar.gear,
+    description: 'Microcontrollers, tools, parts, and repair logs',
+  },
+  {
+    title: 'Vehicles',
+    icon: 'car-outline',
+    color: Colors.pillar.gear,
+    description: 'Cars, bikes, service intervals, and parts',
+  },
+];
+
+export const PILLAR_STARTER_TEMPLATES: Record<NodePillar, TemplateDefinition[]> = {
+  core: CORE_STARTER_TEMPLATES,
+  soul: SOUL_STARTER_TEMPLATES,
+  gear: GEAR_STARTER_TEMPLATES,
+};
+
+export const STARTER_TEMPLATES = CORE_STARTER_TEMPLATES;

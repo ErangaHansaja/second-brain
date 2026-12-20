@@ -10,15 +10,19 @@ import {
   getTierName,
   tierColor,
 } from '@/theme/tokens';
+import { getPillarDisplayName } from '@/constants/pillars';
+import type { NodePillar } from '@/types';
 
 export interface TierBadgeProps {
   depth: number;
+  pillar?: NodePillar;
   style?: StyleProp<ViewStyle>;
 }
 
-export function TierBadge({ depth, style }: TierBadgeProps) {
-  const color = tierColor(depth);
-  const name = getTierName(depth);
+export function TierBadge({ depth, pillar = 'core', style }: TierBadgeProps) {
+  const isPillarRoot = depth === 0;
+  const color = isPillarRoot ? Colors.pillar[pillar] : tierColor(depth);
+  const name = isPillarRoot ? getPillarDisplayName(pillar) : getTierName(depth);
 
   return (
     <View style={[styles.container, style]}>
