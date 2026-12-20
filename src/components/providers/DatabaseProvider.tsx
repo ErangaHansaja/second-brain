@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
-import { db } from '@/db/client';
+import { db, ensureRuntimeMigrations } from '@/db/client';
 import migrations from '@/db/migrations';
 import { Colors, FontFamily, FontSize, FontWeight, Spacing } from '@/theme/tokens';
 
@@ -11,23 +11,35 @@ interface DatabaseProviderProps {
 
 export function DatabaseProvider({ children }: DatabaseProviderProps) {
   const { success, error } = useMigrations(db, migrations);
+  const [runtimeReady, setRuntimeReady] = useState(false);
+  const [runtimeError, setRuntimeError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (success && __DEV__) {
-      console.log('[DB] Migrations ready');
+    if (!success) return;
+
+    try {
+      ensureRuntimeMigrations();
+      setRuntimeReady(true);
+      if (__DEV__) {
+        console.log('[DB] Migrations ready');
+      }
+    } catch (err) {
+      setRuntimeError(err instanceof Error ? err : new Error(String(err)));
     }
   }, [success]);
 
-  if (error) {
+  const activeError = error ?? runtimeError;
+
+  if (activeError) {
     return (
       <View style={styles.centerContainer}>
         <Text style={styles.errorTitle}>Database Migration Failed</Text>
-        <Text style={styles.errorMessage}>{error.message}</Text>
+        <Text style={styles.errorMessage}>{activeError.message}</Text>
       </View>
     );
   }
 
-  if (!success) {
+  if (!success || !runtimeReady) {
     return (
       <View style={styles.centerContainer}>
         <ActivityIndicator size="large" color={Colors.tier.core} />

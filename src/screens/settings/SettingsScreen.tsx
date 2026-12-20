@@ -66,15 +66,17 @@ export default function SettingsScreen() {
     }, [refreshRoot, refreshStats])
   );
 
-  const showStarterCard = stats !== null && stats.galaxies === 0;
+  const showStarterCard =
+    stats !== null &&
+    (stats.galaxies === 0 || stats.soulItems === 0 || stats.gearItems === 0);
 
   const handleSeedStarter = async () => {
     if (seeding || !showStarterCard) return;
     try {
       setSeeding(true);
       setBanner(null);
-      const targetRoot = rootNode ?? (await ensureRootNode());
-      await seedStarterTemplates(targetRoot.id);
+      await ensureRootNode();
+      await seedStarterTemplates();
       hapticSuccess();
       refreshRoot();
       refreshStats();
@@ -209,6 +211,16 @@ export default function SettingsScreen() {
       value: stats?.moons ?? 0,
       color: Colors.tier.moon,
     },
+    {
+      label: 'Soul Items',
+      value: stats?.soulItems ?? 0,
+      color: Colors.pillar.soul,
+    },
+    {
+      label: 'Gear Items',
+      value: stats?.gearItems ?? 0,
+      color: Colors.pillar.gear,
+    },
   ];
 
   return (
@@ -305,13 +317,13 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Section 2 — Starter Structure (hidden once galaxies exist) */}
+        {/* Section 2 — Starter Structure (hidden once all pillars have items) */}
         {showStarterCard ? (
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>Starter Structure</Text>
             <Text style={styles.sectionDescription}>
-              Populate top-level categories for Food, Entertainment, Work, Study,
-              and Hobbies.
+              Populate starter folders for any empty pillars across Core
+              (Entertainment, Work, Projects, Study, Food), Soul, and Gear.
             </Text>
 
             <Pressable

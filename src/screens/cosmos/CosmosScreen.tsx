@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 import { useAllNodes } from '@/hooks';
 import { STATUS_PRESETS, type StatusConfig } from '@/constants/statuses';
-import type { ParsedNode } from '@/types';
+import type { NodePillar, ParsedNode } from '@/types';
 import {
   Colors,
   FontFamily,
@@ -46,7 +46,11 @@ interface BreadcrumbScrollHandle {
 }
 
 type OutgoingWebViewCommand =
-  | { type: 'SET_DATA'; nodes: CosmosEngineNode[] }
+  | {
+      type: 'SET_DATA';
+      nodes: CosmosEngineNode[];
+      meta?: { soulCount: number; gearCount: number };
+    }
   | { type: 'SET_FILTER'; filter: CosmosSpotlightFilter }
   | { type: 'ZOOM_IN' }
   | { type: 'ZOOM_OUT' }
@@ -58,6 +62,7 @@ type OutgoingWebViewCommand =
 interface IncomingWebViewMessage {
   type?: string;
   nodeId?: string;
+  pillar?: NodePillar;
   stage?: CosmosStage;
   activeParentId?: string | null;
   zoomedIn?: boolean;
@@ -132,19 +137,37 @@ export default function CosmosScreen() {
   const scrollRef = useRef<BreadcrumbScrollHandle | null>(null);
 
   const htmlSource = useMemo(() => ({ html: buildCosmosHtml() }), []);
-  const graph = useMemo(() => buildCosmosGraphData(nodes), [nodes]);
+
+  const coreNodes = useMemo(
+    () => nodes.filter((n) => n.pillar === 'core'),
+    [nodes]
+  );
+
+  const pillarCounts = useMemo(() => {
+    let soulCount = 0;
+    let gearCount = 0;
+    for (const n of nodes) {
+      if (n.depth > 0) {
+        if (n.pillar === 'soul') soulCount += 1;
+        else if (n.pillar === 'gear') gearCount += 1;
+      }
+    }
+    return { soulCount, gearCount };
+  }, [nodes]);
+
+  const graph = useMemo(() => buildCosmosGraphData(coreNodes), [coreNodes]);
 
   const nodeMap = useMemo(() => {
     const map = new Map<string, ParsedNode>();
-    for (const n of nodes) {
+    for (const n of coreNodes) {
       map.set(n.id, n);
     }
     return map;
-  }, [nodes]);
+  }, [coreNodes]);
 
   const rootNode = useMemo(
-    () => nodes.find((n) => n.parentId === null && n.depth === 0) ?? null,
-    [nodes]
+    () => coreNodes.find((n) => n.parentId === null && n.depth === 0) ?? null,
+    [coreNodes]
   );
 
   const breadcrumbs = useMemo(() => {
@@ -170,8 +193,8 @@ export default function CosmosScreen() {
       return rootNode ? [rootNode] : [];
     }
     if (!activeParentId) return [];
-    return nodes.filter((n) => n.parentId === activeParentId);
-  }, [cosmosStage, activeParentId, nodes, rootNode]);
+    return coreNodes.filter((n) => n.parentId === activeParentId);
+  }, [cosmosStage, activeParentId, coreNodes, rootNode]);
 
   const hasEntriesInLevel = useMemo(
     () => currentLevelChildren.some((child) => child.nodeType === 'entry'),
@@ -203,6 +226,7 @@ export default function CosmosScreen() {
   }, [cosmosStage, currentLevelChildren, rootNode]);
 
   const latestEngineNodesRef = useRef<CosmosEngineNode[]>(graph.engineNodes);
+  const latestPillarCountsRef = useRef(pillarCounts);
   const selectedNodeIdRef = useRef<string | null>(selectedNodeId);
   const cosmosStageRef = useRef<CosmosStage>(cosmosStage);
   const activeParentIdRef = useRef<string | null>(activeParentId);
@@ -212,6 +236,10 @@ export default function CosmosScreen() {
   useEffect(() => {
     latestEngineNodesRef.current = graph.engineNodes;
   }, [graph.engineNodes]);
+
+  useEffect(() => {
+    latestPillarCountsRef.current = pillarCounts;
+  }, [pillarCounts]);
 
   useEffect(() => {
     selectedNodeIdRef.current = selectedNodeId;
@@ -251,9 +279,13 @@ export default function CosmosScreen() {
   // Push fresh SQLite nodes whenever WebView becomes ready or nodes update
   useEffect(() => {
     if (webViewReadyRef.current) {
-      postCommand({ type: 'SET_DATA', nodes: graph.engineNodes });
+      postCommand({
+        type: 'SET_DATA',
+        nodes: graph.engineNodes,
+        meta: pillarCounts,
+      });
     }
-  }, [graph.engineNodes, postCommand]);
+  }, [graph.engineNodes, pillarCounts, postCommand]);
 
   // Recover gracefully if active folder was deleted while away in Explorer/Detail
   useEffect(() => {
@@ -359,6 +391,7 @@ export default function CosmosScreen() {
           postCommand({
             type: 'SET_DATA',
             nodes: latestEngineNodesRef.current,
+            meta: latestPillarCountsRef.current,
           });
           if (
             cosmosStageRef.current !== 'core' &&
@@ -402,6 +435,17 @@ export default function CosmosScreen() {
         ) {
           hapticLight();
           setSelectedNodeId(parsed.nodeId);
+        } else if (
+          parsed.type === 'OPEN_PILLAR' &&
+          (parsed.pillar === 'soul' ||
+            parsed.pillar === 'gear' ||
+            parsed.pillar === 'core')
+        ) {
+          hapticLight();
+          router.navigate({
+            pathname: '/(tabs)/explorer',
+            params: { pillar: parsed.pillar },
+          } as any);
         } else if (parsed.type === 'CLEAR_SELECTION') {
           setSelectedNodeId(null);
         } else if (parsed.type === 'ZOOM_STATE') {
@@ -761,7 +805,7 @@ export default function CosmosScreen() {
           ) : cosmosStage === 'core' && !loading && !error && rootNode ? (
             <View pointerEvents="none" style={styles.coreHintPill}>
               <Text style={styles.coreHintText} numberOfLines={1}>
-                Pinch in or tap Me to enter
+                Tap Me to dive · Tap Soul or Gear
               </Text>
             </View>
           ) : null}

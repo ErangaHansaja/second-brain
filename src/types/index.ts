@@ -1,6 +1,7 @@
 // ── Re-export inferred DB types ───────────────────────────────────
-import type { Node } from '../db/schema';
-export type { Node, NewNode } from '../db/schema';
+import type { Node, NodePillar } from '../db/schema';
+export type { Node, NewNode, NodePillar } from '../db/schema';
+export { NODE_PILLARS } from '../db/schema';
 
 // ── Enum helpers ─────────────────────────────────────────────────
 export type NodeType = 'folder' | 'entry';
@@ -53,6 +54,8 @@ export interface DatabaseStats {
   planets: number;
   moons: number;
   entries: number;
+  soulItems: number;
+  gearItems: number;
 }
 
 // ── Repository Input Contracts ────────────────────────────────────
@@ -64,6 +67,10 @@ export interface CreateNodeInput {
   icon?: string;
   color?: string;
   description?: string;
+  status?: NodeStatus | null;
+  rating?: number | null;
+  metadata?: Record<string, unknown>;
+  notes?: string | null;
 }
 
 export interface SearchFilters {
@@ -72,5 +79,5 @@ export interface SearchFilters {
 }
 
 export type UpdateNodePatch = Partial<
-  Omit<ParsedNode, 'id' | 'createdAt' | 'updatedAt' | 'parentId' | 'depth'>
+  Omit<ParsedNode, 'id' | 'createdAt' | 'updatedAt' | 'parentId' | 'depth' | 'pillar'>
 >;

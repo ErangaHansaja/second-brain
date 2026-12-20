@@ -22,7 +22,7 @@ import type { NodeStatus } from '@/types';
 export interface StatusChipProps {
   status: NodeStatus | null;
   editable?: boolean;
-  onChange?: (newStatus: NodeStatus) => void;
+  onChange?: (newStatus: NodeStatus | null) => void;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -44,9 +44,10 @@ export function StatusChip({
           color: Colors.text.muted,
         };
 
-  const handleSelect = (newStatus: NodeStatus) => {
+  const handleSelect = (clickedStatus: NodeStatus) => {
+    const nextStatus = clickedStatus === status ? null : clickedStatus;
     setModalVisible(false);
-    onChange?.(newStatus);
+    onChange?.(nextStatus);
   };
 
   return (
@@ -126,11 +127,14 @@ export function StatusChip({
                       </View>
 
                       {isSelected ? (
-                        <Ionicons
-                          name="checkmark"
-                          size={16}
-                          color={Colors.tier.core}
-                        />
+                        <View style={styles.selectedRight}>
+                          <Text style={styles.tapToClearText}>Tap to clear</Text>
+                          <Ionicons
+                            name="checkmark"
+                            size={16}
+                            color={Colors.tier.core}
+                          />
+                        </View>
                       ) : null}
                     </Pressable>
                   );
@@ -228,5 +232,14 @@ const styles = StyleSheet.create({
   optionLabel: {
     fontSize: FontSize.sm,
     fontWeight: FontWeight.medium,
+  },
+  selectedRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
+  },
+  tapToClearText: {
+    fontSize: FontSize.xs,
+    color: Colors.text.muted,
   },
 });

@@ -17,7 +17,8 @@ import {
   Spacing,
   tierColor,
 } from '@/theme/tokens';
-import type { SearchResult } from '@/types';
+import { getGearSpecPreview, getSoulKind } from '@/constants/pillars';
+import type { NodePillar, SearchResult } from '@/types';
 import { StatusChip } from '../detail/StatusChip';
 
 export interface SearchResultCardProps {
@@ -32,14 +33,23 @@ export function SearchResultCard({
   style,
 }: SearchResultCardProps) {
   const isFolder = result.nodeType === 'folder';
+  const pillar: NodePillar = result.pillar ?? 'core';
+  const isCore = pillar === 'core';
+  const isGear = pillar === 'gear';
+  const isSoul = pillar === 'soul';
   const tierAccent = tierColor(result.depth);
   const iconColor = result.color || tierAccent;
   const defaultIcon = isFolder ? 'folder-outline' : 'document-text-outline';
   const iconName = (result.icon || defaultIcon) as keyof typeof Ionicons.glyphMap;
 
+  const gearSpecPreview =
+    !isFolder && isGear ? getGearSpecPreview(result.metadata, 2) : null;
+  const soulKind =
+    !isFolder && isSoul ? getSoulKind(result.metadata) : null;
+
   const pathDisplay =
     result.breadcrumb && result.breadcrumb.length > 0
-      ? result.breadcrumb.map((b) => b.title).join(' / ')
+      ? result.breadcrumb.map((b) => b.title).join(' › ')
       : 'Root';
 
   return (
@@ -73,7 +83,11 @@ export function SearchResultCard({
               </Text>
             </View>
 
-            {result.description ? (
+            {!isFolder && isGear && gearSpecPreview ? (
+              <Text style={styles.specPreviewText} numberOfLines={1}>
+                {gearSpecPreview}
+              </Text>
+            ) : result.description ? (
               <Text style={styles.description} numberOfLines={1}>
                 {result.description}
               </Text>
@@ -82,8 +96,14 @@ export function SearchResultCard({
         </View>
 
         <View style={styles.rightCol}>
-          {!isFolder && result.status ? (
+          {!isFolder && isCore && result.status ? (
             <StatusChip status={result.status} editable={false} />
+          ) : !isFolder && isSoul && soulKind ? (
+            <View style={styles.soulKindChip}>
+              <Text style={styles.soulKindText} numberOfLines={1}>
+                {soulKind}
+              </Text>
+            </View>
           ) : null}
           <Ionicons name="chevron-forward" size={16} color={Colors.text.muted} />
         </View>
@@ -175,6 +195,26 @@ const styles = StyleSheet.create({
     fontSize: FontSize.xs,
     color: Colors.text.secondary,
     marginTop: 2,
+  },
+  specPreviewText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    color: Colors.text.secondary,
+    marginTop: 2,
+  },
+  soulKindChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+  },
+  soulKindText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
   },
   rightCol: {
     flexDirection: 'row',

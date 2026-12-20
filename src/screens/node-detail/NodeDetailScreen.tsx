@@ -19,9 +19,14 @@ import {
   Spacing,
 } from '@/theme/tokens';
 import { deleteNode, updateNode } from '@/db/repository';
+import {
+  SOUL_KIND_OPTIONS,
+  getSoulKind,
+  stripSoulKindKey,
+} from '@/constants/pillars';
 import { useAncestors, useDescendantCount, useNode } from '@/hooks';
-import type { NodeStatus, ParsedNode, UpdateNodePatch } from '@/types';
-import { hapticSuccess, hapticWarning } from '@/utils/haptics';
+import type { NodePillar, NodeStatus, ParsedNode, UpdateNodePatch } from '@/types';
+import { hapticSelection, hapticSuccess, hapticWarning } from '@/utils/haptics';
 import { ScreenContainer } from '@/components/layout/ScreenContainer';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -114,8 +119,10 @@ export default function NodeDetailScreen({
         !node.notes || node.notes.trim() === '' ? null : node.notes;
 
       if (normalizedDraftNotes !== normalizedNodeNotes) return true;
-      if ((status ?? null) !== (node.status ?? null)) return true;
-      if ((rating ?? null) !== (node.rating ?? null)) return true;
+      if ((node.pillar ?? 'core') === 'core') {
+        if ((status ?? null) !== (node.status ?? null)) return true;
+        if ((rating ?? null) !== (node.rating ?? null)) return true;
+      }
       if (JSON.stringify(tags) !== JSON.stringify(node.tags)) return true;
       if (JSON.stringify(metadata) !== JSON.stringify(node.metadata)) return true;
     } else {
@@ -196,8 +203,13 @@ export default function NodeDetailScreen({
       };
 
       if (node.nodeType === 'entry') {
-        patch.status = status ?? null;
-        patch.rating = rating ?? null;
+        if ((node.pillar ?? 'core') === 'core') {
+          patch.status = status ?? null;
+          patch.rating = rating ?? null;
+        } else {
+          patch.status = null;
+          patch.rating = null;
+        }
         patch.tags = tags;
         patch.metadata = metadata;
         patch.notes = notes.trim() ? notes : null;
@@ -237,6 +249,56 @@ export default function NodeDetailScreen({
   };
 
   const isEntry = node?.nodeType === 'entry';
+  const nodePillar: NodePillar = node?.pillar ?? 'core';
+  const isGearEntry = isEntry && nodePillar === 'gear';
+  const isSoulEntry = isEntry && nodePillar === 'soul';
+  const isCoreEntry = isEntry && nodePillar === 'core';
+
+  const currentSoulKind = useMemo(
+    () => getSoulKind(isEditing ? metadata : node?.metadata),
+    [isEditing, metadata, node?.metadata]
+  );
+
+  const soulAttributes = useMemo(
+    () => stripSoulKindKey(isEditing ? metadata : node?.metadata),
+    [isEditing, metadata, node?.metadata]
+  );
+
+  const handleToggleSoulKind = useCallback((kindOption: string) => {
+    hapticSelection();
+    setMetadata((prev) => {
+      const next = { ...prev };
+      if (getSoulKind(next) === kindOption) {
+        delete next.Kind;
+        delete next.kind;
+      } else {
+        delete next.kind;
+        next.Kind = kindOption;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleClearSoulKind = useCallback(() => {
+    hapticSelection();
+    setMetadata((prev) => {
+      const next = { ...prev };
+      delete next.Kind;
+      delete next.kind;
+      return next;
+    });
+  }, []);
+
+  const handleSoulAttributesChange = useCallback((nextAttrs: Record<string, unknown>) => {
+    setMetadata((prev) => {
+      const preservedKind = getSoulKind(prev);
+      const updated = { ...nextAttrs };
+      if (preservedKind) {
+        updated.Kind = preservedKind;
+      }
+      return updated;
+    });
+  }, []);
 
   const deleteMessage = node
     ? node.nodeType === 'folder' && descendantCount > 0
@@ -403,7 +465,7 @@ export default function NodeDetailScreen({
             {/* Tier Badge & Title */}
             <View style={styles.titleSection}>
               <View style={styles.badgeRow}>
-                <TierBadge depth={node.depth} />
+                <TierBadge depth={node.depth} pillar={node.pillar} />
                 <Text style={styles.typeLabel}>{node.nodeType}</Text>
               </View>
 
@@ -423,8 +485,182 @@ export default function NodeDetailScreen({
               )}
             </View>
 
-            {/* Entry-Specific Inspector & Editor */}
-            {isEntry ? (
+            {/* Entry-Specific Inspector & Editor (Tailored by Pillar) */}
+            {isGearEntry ? (
+              <View style={styles.sectionsContainer}>
+                {/* Specs (Promoted to top for Gear) */}
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Specs</Text>
+                  {isEditing ? (
+                    <Text style={styles.helperCaption}>
+                      Hardware & service specs (e.g. OS, RAM, Model, Service Date)
+                    </Text>
+                  ) : null}
+                  <MetadataEditor
+                    metadata={isEditing ? metadata : node.metadata}
+                    editable={isEditing}
+                    onChange={setMetadata}
+                    addLabel="Add Spec"
+                    emptyText="No specs added"
+                    keyPlaceholder="e.g. OS, RAM, Model, Service Date"
+                    valuePlaceholder="e.g. macOS 15, 16GB, ThinkPad T14"
+                  />
+                </View>
+
+                {/* Tags */}
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Tags</Text>
+                  {isEditing ? (
+                    <Text style={styles.helperCaption}>
+                      Quick labels for search (e.g. #laptop, #warranty, #desk)
+                    </Text>
+                  ) : null}
+                  {isEditing ? (
+                    <TagsRow
+                      tags={tags}
+                      editable
+                      onTagsChange={setTags}
+                    />
+                  ) : node.tags.length > 0 ? (
+                    <TagsRow tags={node.tags} editable={false} />
+                  ) : (
+                    <Text style={styles.mutedText}>No tags</Text>
+                  )}
+                </View>
+
+                {/* Maintenance & Notes */}
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Maintenance & Notes</Text>
+                  {isEditing ? (
+                    <TextInputField
+                      value={notes}
+                      onChangeText={setNotes}
+                      placeholder="Upgrades, warranty info, service logs, or notes..."
+                      multiline
+                      inputStyle={styles.notesInput}
+                    />
+                  ) : node.notes ? (
+                    <Text style={styles.notesReadText}>{node.notes}</Text>
+                  ) : (
+                    <Text style={styles.mutedText}>
+                      No maintenance notes yet. Tap Edit to add details.
+                    </Text>
+                  )}
+                </View>
+              </View>
+            ) : isSoulEntry ? (
+              <View style={styles.sectionsContainer}>
+                {/* Kind / Rhythm Selector */}
+                <View style={styles.section}>
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionLabel}>Kind / Rhythm</Text>
+                    {isEditing && currentSoulKind ? (
+                      <Pressable
+                        hitSlop={8}
+                        onPress={handleClearSoulKind}>
+                        <Text style={styles.clearLink}>Clear</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {isEditing ? (
+                    <View style={styles.kindChipsWrap}>
+                      {SOUL_KIND_OPTIONS.map((option) => {
+                        const active = currentSoulKind === option;
+                        return (
+                          <Pressable
+                            key={option}
+                            onPress={() => handleToggleSoulKind(option)}
+                            style={[
+                              styles.kindChip,
+                              active && styles.kindChipActive,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}>
+                            <Text
+                              style={[
+                                styles.kindChipText,
+                                active && styles.kindChipTextActive,
+                              ]}>
+                              {option}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : currentSoulKind ? (
+                    <View style={[styles.kindChip, styles.kindChipRead]}>
+                      <Text style={styles.kindChipReadText}>
+                        {currentSoulKind}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.mutedText}>No kind set</Text>
+                  )}
+                </View>
+
+                {/* Attributes (excludes Kind key) */}
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Attributes</Text>
+                  {isEditing ? (
+                    <Text style={styles.helperCaption}>
+                      Optional context (e.g. Trigger, Cadence, Scope)
+                    </Text>
+                  ) : null}
+                  <MetadataEditor
+                    metadata={soulAttributes}
+                    editable={isEditing}
+                    onChange={handleSoulAttributesChange}
+                    addLabel="Add Attribute"
+                    emptyText="No attributes added"
+                    keyPlaceholder="e.g. Trigger, Cadence, Scope"
+                    valuePlaceholder="e.g. Morning, 15 mins"
+                    reservedKeys={['Kind', 'kind']}
+                  />
+                </View>
+
+                {/* Tags */}
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Tags</Text>
+                  {isEditing ? (
+                    <Text style={styles.helperCaption}>
+                      Quick labels for search (e.g. #morning, #principle, #focus)
+                    </Text>
+                  ) : null}
+                  {isEditing ? (
+                    <TagsRow
+                      tags={tags}
+                      editable
+                      onTagsChange={setTags}
+                    />
+                  ) : node.tags.length > 0 ? (
+                    <TagsRow tags={node.tags} editable={false} />
+                  ) : (
+                    <Text style={styles.mutedText}>No tags</Text>
+                  )}
+                </View>
+
+                {/* Notes */}
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Notes</Text>
+                  {isEditing ? (
+                    <TextInputField
+                      value={notes}
+                      onChangeText={setNotes}
+                      placeholder="Reflections, rationale, or personal reminders..."
+                      multiline
+                      inputStyle={styles.notesInput}
+                    />
+                  ) : node.notes ? (
+                    <Text style={styles.notesReadText}>{node.notes}</Text>
+                  ) : (
+                    <Text style={styles.mutedText}>
+                      No notes yet. Tap Edit to add context or reflections.
+                    </Text>
+                  )}
+                </View>
+              </View>
+            ) : isCoreEntry ? (
               <View style={styles.sectionsContainer}>
                 {/* Status */}
                 <View style={styles.section}>
@@ -772,6 +1008,43 @@ const styles = StyleSheet.create({
     fontFamily: FontFamily.mono,
     fontSize: FontSize.xs,
     color: Colors.text.muted,
+  },
+  kindChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs + 2,
+  },
+  kindChip: {
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: Spacing.xs + 2,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.border.subtle,
+    backgroundColor: Colors.bg.surface,
+    alignSelf: 'flex-start',
+  },
+  kindChipActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderColor: 'rgba(165, 180, 252, 0.45)',
+  },
+  kindChipRead: {
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+  },
+  kindChipText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
+  },
+  kindChipTextActive: {
+    color: Colors.text.primary,
+    fontWeight: FontWeight.bold,
+  },
+  kindChipReadText: {
+    fontFamily: FontFamily.mono,
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
   },
   mutedText: {
     fontSize: FontSize.sm,

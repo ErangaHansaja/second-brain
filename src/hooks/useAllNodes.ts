@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ensureRootNode, getAllNodes } from '@/db/repository';
+import { ensurePillarRoots, getAllNodes } from '@/db/repository';
 import type { ParsedNode } from '@/types';
 
 export interface UseAllNodesResult {
@@ -26,11 +26,8 @@ export function useAllNodes(): UseAllNodesResult {
       setLoading(true);
       setError(null);
       try {
-        let result = await getAllNodes();
-        if (result.length === 0) {
-          await ensureRootNode();
-          result = await getAllNodes();
-        }
+        await ensurePillarRoots();
+        const result = await getAllNodes();
         if (!cancelled) {
           setNodes(result);
           setLoading(false);

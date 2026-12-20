@@ -9,9 +9,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, FontFamily, FontSize, FontWeight, Radius, Spacing } from '@/theme/tokens';
+import { PILLAR_OPTIONS } from '@/constants/pillars';
 import {
   deleteNode,
   getDescendantCount,
@@ -24,12 +25,13 @@ import {
   useAncestors,
   useChildren,
   useNode,
-  useRootNode,
+  usePillarRoots,
 } from '@/hooks';
-import type { ParsedNode } from '@/types';
+import type { NodePillar, ParsedNode } from '@/types';
 import {
   hapticLight,
   hapticMedium,
+  hapticSelection,
   hapticSuccess,
   hapticWarning,
 } from '@/utils/haptics';
@@ -46,7 +48,35 @@ import { RenameNodeModal } from './RenameNodeModal';
 
 export interface ExplorerScreenProps {
   initialNodeId?: string;
+  initialPillar?: NodePillar;
 }
+
+const OBSIDIAN_SWITCHER_BG = 'rgba(8, 10, 18, 0.78)';
+const OBSIDIAN_SWITCHER_BORDER = 'rgba(255, 255, 255, 0.08)';
+
+const PILLAR_EMPTY_COPY: Record<
+  NodePillar,
+  { icon: keyof typeof Ionicons.glyphMap; title: string; subtitle: string }
+> = {
+  core: {
+    icon: 'planet-outline',
+    title: 'Your Universe is Empty',
+    subtitle:
+      'Load starter categories for Entertainment, Work, Projects, Study, and Food — or tap + to create your own.',
+  },
+  soul: {
+    icon: 'sparkles-outline',
+    title: 'Your Soul Pillar is Empty',
+    subtitle:
+      'Load starter folders for Identity, Preferences, and Habits — or tap + to create your own.',
+  },
+  gear: {
+    icon: 'cube-outline',
+    title: 'Your Gear Pillar is Empty',
+    subtitle:
+      'Load starter folders for Tech & Desk, Electronics & DIY, and Vehicles — or tap + to create your own.',
+  },
+};
 
 type ActiveModal = 'none' | 'actions' | 'rename' | 'move' | 'delete';
 type SortMode = 'alpha' | 'rating' | 'recent';
@@ -66,14 +96,21 @@ interface FeedbackBanner {
   message: string;
 }
 
-export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
+export default function ExplorerScreen({
+  initialNodeId,
+  initialPillar,
+}: ExplorerScreenProps) {
+  const isFocused = useIsFocused();
   const {
-    rootNode,
-    loading: rootLoading,
-    error: rootError,
-    refresh: refreshRoot,
-  } = useRootNode();
+    roots,
+    loading: rootsLoading,
+    error: rootsError,
+    refresh: refreshRoots,
+  } = usePillarRoots();
 
+  const [selectedPillar, setSelectedPillar] = useState<NodePillar>(
+    initialPillar ?? 'core'
+  );
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(
     initialNodeId ?? null
   );
@@ -90,28 +127,41 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
   const [moveTargets, setMoveTargets] = useState<MoveTargetFolder[]>([]);
   const [deleteChildCount, setDeleteChildCount] = useState<number>(0);
 
-  const prevRootIdRef = useRef<string | null>(null);
+  const prevCoreRootIdRef = useRef<string | null>(null);
 
-  // Sync root node on initial load and snap cleanly if root UUID changes (e.g., backup restore)
+  // Sync pillar roots on initial load and snap cleanly if root UUID changes (e.g., backup restore)
   useEffect(() => {
-    if (!rootNode) return;
-    if (!currentNodeId) {
-      setCurrentNodeId(rootNode.id);
+    if (!roots) return;
+    if (!currentNodeId && !initialNodeId && !initialPillar) {
+      setCurrentNodeId(roots[selectedPillar].id);
     } else if (
-      prevRootIdRef.current &&
-      prevRootIdRef.current !== rootNode.id
+      prevCoreRootIdRef.current &&
+      prevCoreRootIdRef.current !== roots.core.id
     ) {
-      setCurrentNodeId(rootNode.id);
+      setSelectedPillar('core');
+      setCurrentNodeId(roots.core.id);
     }
-    prevRootIdRef.current = rootNode.id;
-  }, [rootNode, currentNodeId]);
+    prevCoreRootIdRef.current = roots.core.id;
+  }, [roots, currentNodeId, initialNodeId, initialPillar, selectedPillar]);
 
-  // Sync incoming route param changes (e.g. deep-jump from Search)
+  // Sync incoming nodeId / folderId route param (e.g. deep-jump from Search or Cosmos)
   useEffect(() => {
-    if (initialNodeId) {
-      setCurrentNodeId(initialNodeId);
+    if (!initialNodeId) return;
+    setCurrentNodeId(initialNodeId);
+    if (isFocused) {
+      router.setParams({ nodeId: undefined, folderId: undefined } as any);
     }
-  }, [initialNodeId]);
+  }, [initialNodeId, isFocused]);
+
+  // Sync incoming pillar route param (e.g. tapping Soul or Gear on Cosmos Stage 0)
+  useEffect(() => {
+    if (!initialPillar || !roots || initialNodeId) return;
+    setSelectedPillar(initialPillar);
+    setCurrentNodeId(roots[initialPillar].id);
+    if (isFocused) {
+      router.setParams({ pillar: undefined } as any);
+    }
+  }, [initialPillar, initialNodeId, roots, isFocused]);
 
   // Reset sort mode when changing folders so folder-only views don't retain entry sorts
   useEffect(() => {
@@ -133,6 +183,16 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     error: nodeError,
     refresh: refreshNode,
   } = useNode(currentNodeId);
+
+  const activePillar: NodePillar = currentNode?.pillar ?? selectedPillar;
+  const activeRootNode = roots ? roots[activePillar] : null;
+  const coreRootNode = roots?.core ?? null;
+
+  useEffect(() => {
+    if (currentNode && currentNode.pillar !== selectedPillar) {
+      setSelectedPillar(currentNode.pillar);
+    }
+  }, [currentNode, selectedPillar]);
 
   const {
     children,
@@ -160,7 +220,9 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
   );
 
   const effectiveSortMode: SortMode =
-    sortMode === 'rating' && !hasEntryChildren ? 'alpha' : sortMode;
+    sortMode === 'rating' && (activePillar !== 'core' || !hasEntryChildren)
+      ? 'alpha'
+      : sortMode;
 
   const sortedChildren = useMemo(() => {
     if (children.length <= 1) return children;
@@ -199,26 +261,35 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
 
   // Recover to root automatically if active node no longer resolves (e.g. backup restore or deletion)
   useEffect(() => {
+    const fallbackRoot = activeRootNode ?? coreRootNode;
     if (
-      !rootLoading &&
+      !rootsLoading &&
       !nodeLoading &&
       !nodeError &&
-      rootNode &&
+      fallbackRoot &&
       currentNodeId &&
       currentNode === null &&
-      currentNodeId !== rootNode.id
+      currentNodeId !== fallbackRoot.id
     ) {
-      setCurrentNodeId(rootNode.id);
+      setCurrentNodeId(fallbackRoot.id);
     }
-  }, [rootLoading, nodeLoading, nodeError, rootNode, currentNodeId, currentNode]);
+  }, [
+    rootsLoading,
+    nodeLoading,
+    nodeError,
+    activeRootNode,
+    coreRootNode,
+    currentNodeId,
+    currentNode,
+  ]);
 
   const handleRefresh = useCallback(() => {
-    refreshRoot();
+    refreshRoots();
     refreshNode();
     refreshChildren();
     refreshAncestors();
     setRefreshKey((prev) => prev + 1);
-  }, [refreshRoot, refreshNode, refreshChildren, refreshAncestors]);
+  }, [refreshRoots, refreshNode, refreshChildren, refreshAncestors]);
 
   // Refresh data whenever returning to Explorer tab
   useFocusEffect(
@@ -250,11 +321,11 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
   };
 
   const handleSeedStarter = async () => {
-    if (!rootNode || seeding) return;
+    if (!activeRootNode || seeding) return;
     try {
       setSeeding(true);
       setBanner(null);
-      await seedStarterTemplates(rootNode.id);
+      await seedStarterTemplates(activePillar);
       hapticSuccess();
       handleRefresh();
       setBanner({ type: 'info', message: 'Starter categories loaded' });
@@ -264,6 +335,20 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
       setSeeding(false);
     }
   };
+
+  const handleSelectPillar = useCallback(
+    (pillar: NodePillar) => {
+      if (!roots) return;
+      const targetRootId = roots[pillar].id;
+      if (activePillar === pillar && currentNodeId === targetRootId) {
+        return;
+      }
+      hapticSelection();
+      setSelectedPillar(pillar);
+      setCurrentNodeId(targetRootId);
+    },
+    [roots, activePillar, currentNodeId]
+  );
 
   const handleNodePress = useCallback((node: ParsedNode) => {
     if (node.nodeType === 'folder') {
@@ -399,9 +484,15 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
     }
   };
 
-  const activeError = rootError || nodeError || childrenError;
+  const activeError = rootsError || nodeError || childrenError;
   const isInitialLoading =
-    rootLoading || (nodeLoading && !currentNode) || (childrenLoading && children.length === 0 && !currentNode);
+    rootsLoading ||
+    (nodeLoading && !currentNode) ||
+    (childrenLoading && children.length === 0 && !currentNode);
+  const fallbackTitle =
+    activePillar === 'soul' ? 'Soul' : activePillar === 'gear' ? 'Gear' : 'Me';
+  const emptyPillarCopy = PILLAR_EMPTY_COPY[activePillar];
+  const fallbackRecoveryRoot = activeRootNode ?? coreRootNode;
 
   const deleteMessage = selectedNode
     ? selectedNode.nodeType === 'folder' && deleteChildCount > 0
@@ -418,9 +509,11 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         <View style={styles.headerLeft}>
           <View style={styles.titleRow}>
             <Text style={styles.headerTitle} numberOfLines={1}>
-              {currentNode ? currentNode.title : 'Me'}
+              {currentNode ? currentNode.title : fallbackTitle}
             </Text>
-            {currentNode ? <TierBadge depth={currentNode.depth} /> : null}
+            {currentNode ? (
+              <TierBadge depth={currentNode.depth} pillar={currentNode.pillar} />
+            ) : null}
           </View>
           {currentNode?.description ? (
             <Text style={styles.headerDescription} numberOfLines={1}>
@@ -471,6 +564,46 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         </View>
       </View>
 
+      {/* Hairline 3-Pillar Obsidian Switcher */}
+      {roots ? (
+        <View style={styles.pillarBar}>
+          <View style={styles.pillarSwitcher}>
+            {PILLAR_OPTIONS.map((option) => {
+              const isActive = activePillar === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  onPress={() => handleSelectPillar(option.key)}
+                  style={[
+                    styles.pillarSegment,
+                    isActive && styles.pillarSegmentActive,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
+                  accessibilityLabel={`Switch to ${option.label} pillar`}>
+                  <View
+                    style={[
+                      styles.pillarDot,
+                      {
+                        backgroundColor: option.accent,
+                        opacity: isActive ? 1 : 0.45,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.pillarText,
+                      isActive && styles.pillarTextActive,
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
       {/* Breadcrumb Bar (hidden at root depth 0) */}
       {currentNode && currentNode.depth > 0 ? (
         <Breadcrumb
@@ -480,7 +613,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         />
       ) : null}
 
-      {/* Sort Controls (hidden when folder has <= 1 child; Top Rated shown only if entries exist) */}
+      {/* Sort Controls (hidden when folder has <= 1 child; Top Rated shown only for Core entries) */}
       {children.length > 1 ? (
         <View style={styles.sortBar}>
           <ScrollView
@@ -488,7 +621,9 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.sortBarContent}>
             {SORT_OPTIONS.filter(
-              (option) => option.key !== 'rating' || hasEntryChildren
+              (option) =>
+                option.key !== 'rating' ||
+                (activePillar === 'core' && hasEntryChildren)
             ).map((option) => {
               const active = effectiveSortMode === option.key;
               return (
@@ -569,14 +704,14 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.tier.core} />
         </View>
-      ) : !currentNode && !nodeLoading && rootNode ? (
+      ) : !currentNode && !nodeLoading && fallbackRecoveryRoot ? (
         <View style={styles.emptyContainer}>
           <EmptyState
             icon="planet-outline"
             title="Folder Unavailable"
             subtitle="This location could not be found. It may have been deleted."
-            actionLabel="Return to Me"
-            onAction={() => setCurrentNodeId(rootNode.id)}
+            actionLabel={`Return to ${fallbackRecoveryRoot.title}`}
+            onAction={() => setCurrentNodeId(fallbackRecoveryRoot.id)}
           />
         </View>
       ) : (
@@ -608,9 +743,9 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
               </View>
             ) : currentNode && currentNode.depth === 0 ? (
               <EmptyState
-                icon="planet-outline"
-                title="Your Universe is Empty"
-                subtitle="Load starter categories for Entertainment, Work, Study, and Food — or tap + to create your own."
+                icon={emptyPillarCopy.icon}
+                title={emptyPillarCopy.title}
+                subtitle={emptyPillarCopy.subtitle}
                 actionLabel={
                   seeding ? 'Loading Starter Categories...' : 'Load Starter Categories'
                 }
@@ -620,7 +755,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
               <EmptyState
                 icon="folder-open-outline"
                 title="Empty Folder"
-                subtitle="Tap the + button below to add a sub-folder or knowledge entry."
+                subtitle="Tap the + button below to add a sub-folder or entry."
               />
             )
           }
@@ -632,6 +767,7 @@ export default function ExplorerScreen({ initialNodeId }: ExplorerScreenProps) {
         <AddNodeFAB
           parentId={currentNode.id}
           parentDepth={currentNode.depth}
+          pillar={activePillar}
           existingSiblings={children}
           onCreated={handleNodeCreated}
           onSelectExisting={handleNodePress}
@@ -734,6 +870,50 @@ const styles = StyleSheet.create({
   iconButtonPressed: {
     borderColor: Colors.border.active,
     backgroundColor: Colors.bg.elevated,
+  },
+  pillarBar: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs + 3,
+    backgroundColor: Colors.bg.void,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border.subtle,
+    alignItems: 'flex-start',
+  },
+  pillarSwitcher: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: OBSIDIAN_SWITCHER_BG,
+    borderWidth: 1,
+    borderColor: OBSIDIAN_SWITCHER_BORDER,
+    borderRadius: Radius.full,
+    padding: 2,
+    gap: 2,
+  },
+  pillarSegment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+  },
+  pillarSegmentActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+  },
+  pillarDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  pillarText: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: Colors.text.secondary,
+    letterSpacing: 0.25,
+  },
+  pillarTextActive: {
+    color: Colors.text.primary,
+    fontWeight: FontWeight.bold,
   },
   sortBar: {
     flexGrow: 0,

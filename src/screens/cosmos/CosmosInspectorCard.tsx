@@ -26,6 +26,7 @@ export function CosmosInspectorCard({
 }: CosmosInspectorCardProps) {
   const { node, color, descendantCount } = item;
   const isEntry = node.nodeType === 'entry';
+  const isCore = (node.pillar ?? 'core') === 'core';
 
   const defaultIcon =
     node.depth === 0
@@ -37,6 +38,7 @@ export function CosmosInspectorCard({
 
   const statusConfig =
     isEntry &&
+    isCore &&
     node.status &&
     Object.prototype.hasOwnProperty.call(STATUS_PRESETS, node.status)
       ? (STATUS_PRESETS as Record<string, StatusConfig>)[node.status]
@@ -66,7 +68,7 @@ export function CosmosInspectorCard({
               {node.title}
             </Text>
             <View style={styles.metaRow}>
-              <TierBadge depth={node.depth} />
+              <TierBadge depth={node.depth} pillar={node.pillar} />
 
               {isEntry ? (
                 <>
@@ -86,7 +88,7 @@ export function CosmosInspectorCard({
                     </View>
                   ) : null}
 
-                  {typeof node.rating === 'number' ? (
+                  {isCore && typeof node.rating === 'number' ? (
                     <View style={styles.ratingWrap}>
                       <Ionicons
                         name="star"
