@@ -322,7 +322,7 @@ export default function SettingsScreen() {
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>Starter Structure</Text>
             <Text style={styles.sectionDescription}>
-              Populate starter folders for any empty pillars across Core
+              Populate starter folders for any empty pillars across Brain
               (Entertainment, Work, Projects, Study, Food), Soul, and Gear.
             </Text>
 

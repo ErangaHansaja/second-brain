@@ -11,7 +11,7 @@ export interface PillarOption {
 export const PILLAR_OPTIONS: PillarOption[] = [
   {
     key: 'core',
-    label: 'Core',
+    label: 'Brain',
     rootTitle: 'Me',
     accent: Colors.pillar.core,
   },
@@ -28,6 +28,12 @@ export const PILLAR_OPTIONS: PillarOption[] = [
     accent: Colors.pillar.gear,
   },
 ];
+
+export function getPillarDisplayName(pillar: NodePillar): string {
+  if (pillar === 'soul') return 'Soul';
+  if (pillar === 'gear') return 'Gear';
+  return 'Brain';
+}
 
 export const SOUL_KIND_OPTIONS = [
   'Identity',
