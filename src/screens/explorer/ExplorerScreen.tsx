@@ -60,7 +60,7 @@ const PILLAR_EMPTY_COPY: Record<
 > = {
   core: {
     icon: 'planet-outline',
-    title: 'Your Universe is Empty',
+    title: 'Your Brain Pillar is Empty',
     subtitle:
       'Load starter categories for Entertainment, Work, Projects, Study, and Food — or tap + to create your own.',
   },
@@ -144,14 +144,21 @@ export default function ExplorerScreen({
     prevCoreRootIdRef.current = roots.core.id;
   }, [roots, currentNodeId, initialNodeId, initialPillar, selectedPillar]);
 
-  // Sync incoming nodeId / folderId route param (e.g. deep-jump from Search or Cosmos)
+  // Sync incoming nodeId / folderId route param (and optional pillar atomically)
   useEffect(() => {
     if (!initialNodeId) return;
+    if (initialPillar) {
+      setSelectedPillar(initialPillar);
+    }
     setCurrentNodeId(initialNodeId);
     if (isFocused) {
-      router.setParams({ nodeId: undefined, folderId: undefined } as any);
+      router.setParams({
+        nodeId: undefined,
+        folderId: undefined,
+        pillar: undefined,
+      } as any);
     }
-  }, [initialNodeId, isFocused]);
+  }, [initialNodeId, initialPillar, isFocused]);
 
   // Sync incoming pillar route param (e.g. tapping Soul or Gear on Cosmos Stage 0)
   useEffect(() => {
