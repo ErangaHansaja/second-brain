@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, FontSize, FontWeight, Radius, Spacing } from '@/theme/tokens';
 import { TextInputField } from '@/components/common/TextInputField';
+import { DuplicateWarningBanner } from '@/components/explorer/DuplicateWarningBanner';
 import { detectDuplicateKind } from '@/utils/fuzzySearch';
 import { hapticWarning } from '@/utils/haptics';
 import type { NodeType, ParsedNode } from '@/types';
@@ -85,12 +86,6 @@ export function RenameNodeModal({
     onSave(trimmed, nextDescription);
   };
 
-  const displayError =
-    error ??
-    (exactDuplicate
-      ? `Already exists in this folder: ${exactDuplicate.title}`
-      : null);
-
   return (
     <Modal
       visible={visible}
@@ -122,11 +117,19 @@ export function RenameNodeModal({
             placeholder={isFolder ? 'Enter folder title...' : 'Enter new title...'}
             autoFocus
             selectTextOnFocus
-            error={displayError}
+            error={error}
             returnKeyType={isFolder ? 'next' : 'done'}
             onSubmitEditing={isFolder ? undefined : handleSubmit}
             style={styles.input}
           />
+
+          {exactDuplicate ? (
+            <DuplicateWarningBanner
+              title="Already exists in this folder"
+              subtitle={`"${exactDuplicate.title}" is already saved here. Choose a different title.`}
+              style={styles.duplicateBanner}
+            />
+          ) : null}
 
           {isFolder ? (
             <TextInputField
@@ -208,6 +211,9 @@ const styles = StyleSheet.create({
   input: {
     marginBottom: Spacing.md,
   },
+  duplicateBanner: {
+    marginBottom: Spacing.md,
+  },
   descriptionInput: {
     minHeight: 88,
     maxHeight: 96,
@@ -220,11 +226,15 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   cancelBtn: {
+    minHeight: 44,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm + 2,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border.subtle,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelText: {
     fontSize: FontSize.sm,
@@ -232,15 +242,17 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   saveBtn: {
+    minHeight: 44,
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm + 2,
     borderRadius: Radius.md,
     backgroundColor: Colors.tier.core,
-    minWidth: 76,
+    minWidth: 84,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   saveDisabled: {
-    opacity: 0.7,
+    opacity: 0.38,
   },
   saveText: {
     fontSize: FontSize.sm,

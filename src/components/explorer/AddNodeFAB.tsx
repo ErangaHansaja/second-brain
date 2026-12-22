@@ -41,6 +41,7 @@ import {
   hapticWarning,
 } from '@/utils/haptics';
 import { TextInputField } from '../common/TextInputField';
+import { DuplicateWarningBanner } from './DuplicateWarningBanner';
 
 export interface AddNodeFABProps {
   parentId: string;
@@ -470,71 +471,28 @@ export function AddNodeFAB({
 
               {/* Exact or Near-Duplicate Banner */}
               {duplicateState ? (
-                <View
-                  style={[
-                    styles.guardBanner,
+                <DuplicateWarningBanner
+                  title={
                     isExactDuplicate
-                      ? styles.guardBannerExact
-                      : styles.guardBannerSimilar,
-                  ]}>
-                  <View style={styles.guardBannerRow}>
-                    <Ionicons
-                      name={
-                        isExactDuplicate
-                          ? 'close-circle-outline'
-                          : 'alert-circle-outline'
-                      }
-                      size={16}
-                      color={
-                        isExactDuplicate
-                          ? Colors.semantic.danger
-                          : Colors.semantic.warning
-                      }
-                    />
-                    <View style={styles.guardTextCol}>
-                      <Text
-                        style={[
-                          styles.guardText,
-                          isExactDuplicate
-                            ? styles.guardTextExact
-                            : styles.guardTextSimilar,
-                        ]}>
-                        {isExactDuplicate
-                          ? `Already exists in this folder: ${duplicateState.node.title}`
-                          : `Similar to '${duplicateState.node.title}' already in this folder`}
-                      </Text>
-                      {showConfirmOverride ? (
-                        <Text style={styles.guardSubtext}>
-                          Tap "Create Anyway" below to confirm creating a separate item.
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  {onSelectExisting ? (
-                    <Pressable
-                      style={({ pressed }) => [
-                        styles.openExistingBtn,
-                        isExactDuplicate
-                          ? styles.openExistingBtnExact
-                          : styles.openExistingBtnSimilar,
-                        pressed && styles.btnPressed,
-                      ]}
-                      onPress={() => handleOpenExisting(duplicateState.node)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open existing ${duplicateState.node.title}`}>
-                      <Text
-                        style={[
-                          styles.openExistingText,
-                          isExactDuplicate
-                            ? styles.openExistingTextExact
-                            : styles.openExistingTextSimilar,
-                        ]}>
-                        Open Existing
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+                      ? 'Already exists in this folder'
+                      : 'Similar item in this folder'
+                  }
+                  subtitle={
+                    isExactDuplicate
+                      ? `"${duplicateState.node.title}" is already saved here. View it or choose a different title.`
+                      : showConfirmOverride
+                      ? `Matches "${duplicateState.node.title}". Tap "Create Anyway" below to confirm creating a separate item.`
+                      : `Matches "${duplicateState.node.title}". View it or tap Create to continue separately.`
+                  }
+                  actionLabel={onSelectExisting ? 'View Existing' : undefined}
+                  actionAccessibilityLabel={`View existing ${duplicateState.node.title}`}
+                  onAction={
+                    onSelectExisting
+                      ? () => handleOpenExisting(duplicateState.node)
+                      : undefined
+                  }
+                  style={styles.guardBannerSpacing}
+                />
               ) : null}
 
               {isFolder ? (
@@ -1037,71 +995,8 @@ const styles = StyleSheet.create({
     fontWeight: FontWeight.medium,
     color: Colors.text.secondary,
   },
-  guardBanner: {
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.sm + 4,
-    paddingVertical: Spacing.sm,
+  guardBannerSpacing: {
     marginBottom: Spacing.md,
-    gap: Spacing.xs + 2,
-  },
-  guardBannerExact: {
-    borderColor: Colors.semantic.danger,
-    backgroundColor: 'rgba(244, 63, 94, 0.08)',
-  },
-  guardBannerSimilar: {
-    borderColor: Colors.semantic.warning,
-    backgroundColor: 'rgba(245, 166, 35, 0.10)',
-  },
-  guardBannerRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.xs + 2,
-  },
-  guardTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  guardText: {
-    fontFamily: FontFamily.mono,
-    fontSize: FontSize.xs,
-    lineHeight: 16,
-  },
-  guardTextExact: {
-    color: Colors.semantic.danger,
-  },
-  guardTextSimilar: {
-    color: Colors.semantic.warning,
-  },
-  guardSubtext: {
-    fontSize: FontSize.xs,
-    color: Colors.text.secondary,
-  },
-  openExistingBtn: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: Spacing.sm + 2,
-    paddingVertical: Spacing.xs + 1,
-    borderRadius: Radius.sm,
-    borderWidth: 1,
-  },
-  openExistingBtnExact: {
-    borderColor: Colors.semantic.danger,
-    backgroundColor: 'rgba(244, 63, 94, 0.14)',
-  },
-  openExistingBtnSimilar: {
-    borderColor: Colors.semantic.warning,
-    backgroundColor: 'rgba(245, 166, 35, 0.14)',
-  },
-  openExistingText: {
-    fontFamily: FontFamily.mono,
-    fontSize: FontSize.xs,
-    fontWeight: FontWeight.bold,
-  },
-  openExistingTextExact: {
-    color: Colors.semantic.danger,
-  },
-  openExistingTextSimilar: {
-    color: Colors.semantic.warning,
   },
   actionRow: {
     flexDirection: 'row',
@@ -1117,11 +1012,15 @@ const styles = StyleSheet.create({
     opacity: 0.8,
   },
   cancelBtn: {
+    minHeight: 44,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm + 2,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border.subtle,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelBtnText: {
     fontSize: FontSize.sm,
@@ -1129,20 +1028,22 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   submitBtn: {
+    minHeight: 44,
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm + 2,
     borderRadius: Radius.md,
     backgroundColor: Colors.tier.core,
-    minWidth: 80,
+    minWidth: 96,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   submitBtnOverride: {
-    backgroundColor: Colors.semantic.warning,
+    backgroundColor: Colors.tier.core,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderColor: Colors.border.active,
   },
   submitBtnDisabled: {
-    opacity: 0.4,
+    opacity: 0.38,
   },
   submitBtnText: {
     fontSize: FontSize.sm,
