@@ -11,9 +11,8 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerStyle: styles.header,
-        headerTintColor: Colors.text.primary,
-        headerTitleStyle: styles.headerTitle,
+        headerShown: false,
+        animation: 'fade',
         sceneStyle: { backgroundColor: Colors.bg.void },
         tabBarStyle: [
           styles.tabBar,
@@ -31,7 +30,6 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Cosmos',
-          headerShown: false,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
               name={focused ? 'aperture' : 'aperture-outline'}
@@ -45,7 +43,6 @@ export default function TabLayout() {
         name="explorer"
         options={{
           title: 'Explorer',
-          headerShown: false,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
               name={focused ? 'planet' : 'planet-outline'}
@@ -59,7 +56,6 @@ export default function TabLayout() {
         name="search"
         options={{
           title: 'Search',
-          headerShown: false,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
               name={focused ? 'search' : 'search-outline'}
@@ -73,7 +69,6 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Settings',
-          headerShown: false,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
               name={focused ? 'settings' : 'settings-outline'}
@@ -88,15 +83,6 @@ export default function TabLayout() {
 }
 
 const styles = StyleSheet.create({
-  header: {
-    backgroundColor: Colors.bg.void,
-    borderBottomColor: Colors.border.subtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitle: {
-    color: Colors.text.primary,
-    fontWeight: '700',
-  },
   tabBar: {
     backgroundColor: Colors.bg.void,
     borderTopColor: Colors.border.subtle,

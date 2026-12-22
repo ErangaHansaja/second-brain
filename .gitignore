@@ -45,3 +45,7 @@ example
 # Local agent & planning docs
 docs/
 AGENTS.md
+
+# Local personal database backups (NEVER commit)
+backups/
+second-brain-*.json
